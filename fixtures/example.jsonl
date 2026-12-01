@@ -1,0 +1,5 @@
+{"type":"ready","source":"fixture","tid":1001,"context_cpus":[1]}
+{"type":"wake","ns":1000000,"tid":1001,"cpu":2,"target":0}
+{"type":"switch","ns":1040000,"cpu":1,"prev":0,"next":2002}
+{"type":"migrate","ns":1080000,"tid":1001,"cpu":0,"target":1}
+{"type":"switch","ns":1300000,"cpu":1,"prev":2002,"next":1001}
