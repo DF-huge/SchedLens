@@ -1,0 +1,4 @@
+{"type":"wake","tid":1001,"ns":100000}
+{"type":"wake","tid":1001,"ns":120000}
+{"type":"switch","next":1001,"ns":160000}
+{"type":"switch","next":1001,"ns":200000}
