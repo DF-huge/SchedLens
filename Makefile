@@ -1,0 +1,22 @@
+CC_BPF := clang
+CXX := g++
+BPF_CFLAGS := $(shell pkg-config --cflags libbpf)
+BPF_LIBS := $(shell pkg-config --libs libbpf)
+
+.PHONY: all
+all: build/schedlens
+
+build:
+	mkdir -p $@
+
+build/vmlinux.h: /sys/kernel/btf/vmlinux | build
+	bpftool btf dump file $< format c > $@.tmp && mv -- $@.tmp $@
+
+build/sched.bpf.o: sched.bpf.c event.h build/vmlinux.h | build
+	$(CC_BPF) -O2 -g -Wall -target bpf -Ibuild $(BPF_CFLAGS) -c $< -o $@
+
+build/sched.skel.h: build/sched.bpf.o
+	bpftool gen skeleton $< name sched_bpf > $@.tmp && mv -- $@.tmp $@
+
+build/schedlens: collector.cpp event.h build/sched.skel.h
+	$(CXX) -std=c++17 -Wall -Wextra -pthread -Ibuild $(BPF_CFLAGS) $< -o $@ $(BPF_LIBS)
