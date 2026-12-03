@@ -1,14 +1,59 @@
 #include <bpf/libbpf.h>
+#include <sys/stat.h>
+
 #include <cerrno>
+#include <charconv>
 #include <chrono>
+#include <csignal>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <memory>
+#include <string>
 #include <thread>
 
 #include "event.h"
 #include "sched.skel.h"
 
+struct Options {
+    unsigned int tid = 0;
+    unsigned int seconds = 12;
+};
+
 static unsigned long long received = 0;
+static volatile std::sig_atomic_t stopping = 0;
+
+static void handle_stop(int)
+{
+    stopping = 1;
+}
+
+static void print_usage(std::ostream &out)
+{
+    out << "Usage: ./build/schedlens [--tid TID] [--seconds N]\n";
+}
+
+static bool parse_options(int argc, char *argv[], Options &options)
+{
+    for (int i = 1; i < argc; ++i) {
+        const std::string flag = argv[i];
+        if ((flag != "--tid" && flag != "--seconds") || i + 1 >= argc)
+            return false;
+
+        const char *start = argv[++i];
+        const char *end = start + std::strlen(start);
+        unsigned int value = 0;
+        const auto result = std::from_chars(start, end, value);
+        if (result.ec != std::errc{} || result.ptr != end || value == 0)
+            return false;
+
+        if (flag == "--tid")
+            options.tid = value;
+        else
+            options.seconds = value;
+    }
+    return true;
+}
 
 int on_event(void *, void *data, std::size_t size)
 {
@@ -42,54 +87,122 @@ int on_event(void *, void *data, std::size_t size)
     return 0;
 }
 
-int main()
+int main(int argc, char *argv[])
 {
-    using Clock = std::chrono::steady_clock;
+    if (argc == 2 && std::string(argv[1]) == "--help") {
+        print_usage(std::cout);
+        return 0;
+    }
 
-    auto *obj = sched_bpf__open_and_load();
+    Options options;
+    if (!parse_options(argc, argv, options)) {
+        print_usage(std::cerr);
+        return 2;
+    }
+
+    if (std::signal(SIGINT, handle_stop) == SIG_ERR ||
+        std::signal(SIGTERM, handle_stop) == SIG_ERR) {
+        std::cerr << "Cannot set signal handlers\n";
+        return 1;
+    }
+
+    std::unique_ptr<sched_bpf, decltype(&sched_bpf__destroy)> obj(
+        sched_bpf__open(), sched_bpf__destroy);
     if (!obj) {
-        std::cerr << "open/load failed\n";
+        std::cerr << "open failed\n";
         return 1;
     }
 
-    auto *queue = ring_buffer__new(
-        bpf_map__fd(obj->maps.events), on_event, nullptr, nullptr);
-    if (!queue) {
-        std::cerr << "ring_buffer__new failed\n";
-        sched_bpf__destroy(obj);
-        return 1;
-    }
-
-    int rc = sched_bpf__attach(obj);
-    if (rc == 0) {
-        std::cerr << "attached\n";
-
-        const auto end = Clock::now() + std::chrono::seconds(12);
-        while (Clock::now() < end) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            rc = ring_buffer__consume(queue);
-            if (rc < 0)
-                break;
-            rc = 0;
+    if (options.tid != 0) {
+        const std::string path = "/proc/" + std::to_string(options.tid) + "/ns/pid";
+        struct stat pid_namespace{};
+        if (stat(path.c_str(), &pid_namespace) != 0) {
+            std::perror("Cannot read the target PID namespace");
+            return 1;
         }
 
-        sched_bpf__detach(obj);
-        if (rc == 0)
-            rc = ring_buffer__consume(queue);
+        obj->rodata->local_tid = options.tid;
+        obj->rodata->pidns_device = pid_namespace.st_dev;
+        obj->rodata->pidns_inode = pid_namespace.st_ino;
     }
 
-    if (rc < 0)
-        std::cerr << "attach/read failed: " << rc << '\n';
+    if (sched_bpf__load(obj.get()) != 0) {
+        std::cerr << "load failed\n";
+        return 1;
+    }
 
-    std::cerr << "attempted=" << obj->bss->attempted
-              << " dropped=" << obj->bss->dropped
-              << " received=" << received
-              << " duplicates=" << obj->bss->duplicates
-              << " insert_failures=" << obj->bss->insert_failures
-              << " reversed=" << obj->bss->reversed
-              << " pending_exits=" << obj->bss->pending_exits << '\n';
+    std::unique_ptr<ring_buffer, decltype(&ring_buffer__free)> queue(
+        ring_buffer__new(bpf_map__fd(obj->maps.events), on_event, nullptr, nullptr),
+        ring_buffer__free);
+    if (!queue || sched_bpf__attach(obj.get()) != 0) {
+        std::cerr << "ring buffer setup or attach failed\n";
+        return 1;
+    }
+    std::cerr << "attached\n";
 
-    ring_buffer__free(queue);
-    sched_bpf__destroy(obj);
-    return rc < 0 ? 1 : 0;
+    const volatile auto *mapped_tid = &obj->bss->kernel_tid;
+    unsigned int kernel_tid = 0;
+    auto ready_to_read = [&]() {
+        if (options.tid == 0 || kernel_tid != 0)
+            return true;
+
+        kernel_tid = *mapped_tid;
+        if (kernel_tid == 0)
+            return false;
+
+        std::cout << "{\"type\":\"ready\",\"source\":\"ebpf\",\"local_tid\":"
+                  << options.tid << ",\"kernel_tid\":" << kernel_tid
+                  << ",\"tid\":" << kernel_tid << "}\n";
+        return true;
+    };
+
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::seconds(options.seconds);
+    while (!stopping && Clock::now() < deadline) {
+        if (ready_to_read() && ring_buffer__consume(queue.get()) < 0) {
+            std::cerr << "ring buffer read failed\n";
+            return 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+
+    sched_bpf__detach(obj.get());
+    if (stopping) {
+        std::cerr << "Capture interrupted\n";
+        return 1;
+    }
+    if (!ready_to_read()) {
+        std::cerr << "No PID namespace mapping. Press Enter in the target after attached.\n";
+        return 1;
+    }
+    if (ring_buffer__consume(queue.get()) < 0) {
+        std::cerr << "ring buffer final read failed\n";
+        return 1;
+    }
+
+    const auto &counts = *obj->bss;
+    std::cerr << "attempted=" << counts.attempted << " dropped=" << counts.dropped
+              << " received=" << received << " duplicates=" << counts.duplicates
+              << " insert_failures=" << counts.insert_failures << " reversed=" << counts.reversed
+              << " pending_exits=" << counts.pending_exits << '\n';
+
+    if (options.tid != 0) {
+        std::cout << "{\"type\":\"stats\",\"kernel_tid\":" << kernel_tid
+                  << ",\"attempts\":" << counts.attempted
+                  << ",\"drops\":" << counts.dropped
+                  << ",\"received\":" << received
+                  << ",\"duplicates\":" << counts.duplicates
+                  << ",\"insert_failures\":" << counts.insert_failures
+                  << ",\"reversed\":" << counts.reversed
+                  << ",\"pending_exits\":" << counts.pending_exits
+                  << ",\"target_exited\":" << (counts.target_exited ? "true" : "false")
+                  << "}\n";
+    }
+
+    std::cout.flush();
+    if (!std::cout) {
+        std::cerr << "Output write failed\n";
+        return 1;
+    }
+    return 0;
 }
