@@ -69,6 +69,9 @@ int on_event(void *, void *data, std::size_t size)
     } else if (row.type == SWITCH) {
         std::cout << "{\"type\":\"switch\",\"next\":" << row.next
                   << ",\"prev\":" << row.prev;
+    } else if (row.type == MIGRATE) {
+        std::cout << "{\"type\":\"migrate\",\"tid\":" << row.tid
+                  << ",\"target\":" << row.target;
     } else if (row.type == EXIT_TASK) {
         std::cout << "{\"type\":\"exit\",\"tid\":" << row.tid;
     } else if (row.type == SAMPLE) {

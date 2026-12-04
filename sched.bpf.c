@@ -98,6 +98,23 @@ int on_switch(struct trace_event_raw_sched_switch *ctx)
     return 0;
 }
 
+SEC("tracepoint/sched/sched_migrate_task")
+int on_migrate(struct trace_event_raw_sched_migrate_task *ctx)
+{
+    const __u32 tid = ctx->pid;
+    if (!should_track(tid))
+        return 0;
+
+    struct event row = {};
+    row.type = MIGRATE;
+    row.ns = bpf_ktime_get_ns();
+    row.tid = tid;
+    row.cpu = ctx->orig_cpu;
+    row.target = ctx->dest_cpu;
+    emit(&row);
+    return 0;
+}
+
 SEC("tracepoint/sched/sched_process_exit")
 int on_exit(void *ctx)
 {

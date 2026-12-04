@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -110,6 +111,8 @@ int analyze(const std::filesystem::path &input, const std::filesystem::path &out
 
     std::unordered_map<int, Wakeup> pending;
     std::vector<Nanoseconds> latencies;
+    std::map<int, std::size_t> samples_by_cpu;
+    Json migrations = Json::array();
     // Each sample is identified by its TID, two timestamps and run CPU.
     using SampleKey = std::tuple<int, Nanoseconds, Nanoseconds, int>;
     std::multiset<SampleKey> offline_samples, kernel_samples;
@@ -128,6 +131,14 @@ int analyze(const std::filesystem::path &input, const std::filesystem::path &out
                 target = row.at("tid").get<int>();
             } else if (type == "stats") {
                 capture_stats = row;
+            } else if (type == "migrate") {
+                const auto tid = row.at("tid").get<int>();
+                const auto ns = row.at("ns").get<Nanoseconds>();
+                if (tid <= 0 || (target && tid != *target) || !window.contains(ns, ns))
+                    continue;
+                migrations.push_back({{"line", line_no}, {"tid", tid}, {"ns", ns},
+                                      {"from_cpu", row.at("cpu").get<int>()},
+                                      {"to_cpu", row.at("target").get<int>()}});
             } else if (type == "wake" || type == "wake_new" || type == "exit") {
                 const auto tid = row.at("tid").get<int>();
                 if (tid <= 0 || (target && tid != *target))
@@ -163,6 +174,8 @@ int analyze(const std::filesystem::path &input, const std::filesystem::path &out
                 const auto cpu = row.value("cpu", -1);
                 const auto delay = run - wake.ns;
                 latencies.push_back(delay);
+                if (cpu >= 0)
+                    ++samples_by_cpu[cpu];
                 offline_samples.emplace(tid, wake.ns, run, cpu);
                 csv << tid << ',' << wake.line << ',' << line_no << ','
                     << wake.ns << ',' << run << ',';
@@ -192,6 +205,11 @@ int analyze(const std::filesystem::path &input, const std::filesystem::path &out
     summary["scope"] = window.start ? "configured_window" : "entire_recording";
     summary["target_tid"] = target ? Json(*target) : Json(nullptr);
     summary["capture_stats"] = capture_stats;
+    summary["samples_by_run_cpu"] = Json::object();
+    for (const auto &[cpu, count] : samples_by_cpu)
+        summary["samples_by_run_cpu"][std::to_string(cpu)] = count;
+    summary["migration_count"] = migrations.size();
+    summary["migrations"] = migrations;
     summary["diagnostics"] = {{"duplicates", duplicates}, {"switch_without_wake", no_wakeup},
                               {"reversed", reversed}, {"pending_exits", pending_exits},
                               {"pending_at_end", pending.size()}, {"outside_window", outside_window}};

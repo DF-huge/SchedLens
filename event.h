@@ -1,6 +1,6 @@
 #pragma once
 
-enum event_type { WAKE = 1, SWITCH = 2, EXIT_TASK = 3, SAMPLE = 4 };
+enum event_type { WAKE = 1, SWITCH = 2, EXIT_TASK = 3, SAMPLE = 4, MIGRATE = 5 };
 
 struct event {
     unsigned long long ns;
