@@ -4,15 +4,17 @@ SchedLens 在 Linux 上采集调度事件，计算线程从被唤醒到开始使
 
 ## 当前进度
 
-第 2 阶段的收集器已在一次实测中采得 6,297 条调度事件，离线程序配出 2,155 组。当前源码已扩展到 3A.3，包含内核配对和 C++ 接收分支。新版收集器通过语法和类型检查。下一步是写 Makefile 并在自己的项目里验收新版实测。
+4A 至 4C 已验收。当前版本支持内核配对、指定线程采集、迁移观测，以及 CPU 竞争、亲和性和 nice 对照。分析器输出逐条样本、分位数和每颗 CPU 的样本数量。
 
 | 文件 | 用途 |
 | --- | --- |
-| `sched.bpf.c` | 采集唤醒、切入、退出，在内核中生成配对记录 |
+| `sched.bpf.c` | 采集唤醒、切入、迁移、退出，在内核中生成配对记录 |
 | `event.h` | 内核和收集器共用的记录格式 |
 | `collector.cpp` | 从缓冲区读取并输出 JSONL |
 | `wake_target.cpp` | 让测试线程反复睡眠和醒来 |
 | `poc_pair.cpp` | 从 JSONL 中按线程编号独立重算延迟 |
+| `analyze.cpp` | 按实验窗口分析原始事件，生成 `samples.csv` 和 `summary.json` |
+| `lab.cpp` | 运行同核竞争、CPU 亲和性和 nice 对照的实验负载 |
 | `hello.cpp`、`delay.cpp` | 起步练习，`delay.cpp` 保留为过程稿 |
 | `fixtures/` | 可公开复现的教学数据 |
 
@@ -33,6 +35,60 @@ tid=1001 wake_line=2 switch_line=5 delay_us=300
 ```
 
 真实采集另需 Clang、bpftool、pkg-config、libbpf 开发包、内核 BTF 和挂载观测点的权限。
+
+## 4C 的 nice 对照实验
+
+三轮均在同一颗 CPU 上运行目标和两条竞争线程。目标睡眠周期为 20 ms，设定时长为 4 秒。竞争线程的实际 nice 均为 0，目标实际 nice 在 `load`、`nice10`、`nice19` 分别为 0、10、19。
+
+在 Ubuntu 的仓库目录构建三个程序。
+
+```bash
+mkdir -p build runs &&
+make build/schedlens &&
+g++ -std=c++17 -Wall -Wextra -Ivendor -pthread lab.cpp -o build/schedlens-lab &&
+g++ -std=c++17 -Wall -Wextra -Ivendor analyze.cpp -o build/schedlens-analyze
+```
+
+打开两个 Ubuntu 终端，两边都进入仓库目录。先在窗口 A 执行 `sudo -v`。在窗口 B 启动本轮负载，出现 `target_tid` 后保持等待。
+
+```bash
+condition=load
+run_dir="runs/check-nice-$condition"
+mkdir -- "$run_dir" &&
+./build/schedlens-lab --case "$condition" --seconds 4 --out "$run_dir"
+```
+
+在 A 使用相同的条件名，读取本轮配置里的 TID 并启动采集。A 打印 `attached` 后马上切回 B 按 Enter。
+
+```bash
+condition=load
+run_dir="runs/check-nice-$condition"
+target_tid=$(sed -nE 's/^[[:space:]]*"target_tid":[[:space:]]*([0-9]+),?[[:space:]]*$/\1/p' "$run_dir/config.json")
+[[ "$target_tid" =~ ^[1-9][0-9]*$ ]] &&
+sudo ./build/schedlens --tid "$target_tid" --seconds 10 \
+  > "$run_dir/events.partial" 2> >(tee "$run_dir/collector.log" >&2)
+collector_status=$?
+```
+
+两边都结束后，在同一个 A 窗口核对采集完成，再生成分析文件。将两个窗口的 `condition` 分别改为 `nice10` 和 `nice19`，依次重复上述流程。每轮使用新的目录。
+
+```bash
+[[ "$collector_status" == 0 ]] &&
+tail -n 1 "$run_dir/events.partial" | grep -F '"target_exited":true' &&
+grep '"window_end_ns"' "$run_dir/config.json" &&
+mv -- "$run_dir/events.partial" "$run_dir/events.jsonl" &&
+./build/schedlens-analyze stats "$run_dir/events.jsonl" --out "$run_dir"
+```
+
+从 `config.json` 核对目标与竞争线程的实际 nice 和 CPU。用 `samples.csv` 中的 `wake_line`、`switch_line` 找回 `events.jsonl` 的两条记录，切入时间减唤醒时间应等于 `delay_ns`。在 `summary.json` 比较有效样本数、P95 和丢失数。
+
+一次 Ubuntu 24.04 / WSL2 对照的验收摘要如下。每轮有效样本都与内核配对记录一致，丢失数为 0。
+
+| 条件 | 实际目标 nice | 有效样本 | P95（µs） |
+| --- | ---: | ---: | ---: |
+| `load` | 0 | 199 | 6.125 |
+| `nice10` | 10 | 192 | 3943.455 |
+| `nice19` | 19 | 160 | 11936.886 |
 
 ## 提交方式
 
