@@ -90,6 +90,21 @@ mv -- "$run_dir/events.partial" "$run_dir/events.jsonl" &&
 | `nice10` | 10 | 192 | 3943.455 |
 | `nice19` | 19 | 160 | 11936.886 |
 
+### 4C.3 从样本表复核原始事件
+
+重新跑完 `nice19` 后，读取 CSV 第一条样本的 `wake_line` 和 `switch_line`，再按行号打印原始事件。如果运行时换了输出目录，先更新 `run_dir`。
+
+```bash
+run_dir=runs/check-nice-nice19
+IFS=, read -r tid wake_line switch_line wake_ns run_ns run_cpu delay_ns < <(sed -n '2p' "$run_dir/samples.csv") &&
+printf 'tid=%s wake_line=%s switch_line=%s delay_ns=%s\n' "$tid" "$wake_line" "$switch_line" "$delay_ns" &&
+sed -n "${wake_line}p;${switch_line}p" "$run_dir/events.jsonl"
+```
+
+验收时，原始唤醒记录的 `tid` 与切入记录的 `next` 应相同。用原始切入时间减原始唤醒时间，结果应和 CSV 的 `delay_ns` 一致。
+
+本次实测的第一条样本指向原始第 8、52 行，两条记录的内核 TID 均为 1057。切入时间 1,369,624,017,063 ns 减去唤醒时间 1,369,526,300,540 ns，得到 97,716,523 ns，与 CSV 一致。整轮 P95 则来自 160 条有效样本，见上表。
+
 ## 提交方式
 
 每完成一个小功能并通过当前步骤的检查，就提交该功能的相关文件。提交说明写清改动和验证方法。工程文件放在仓库中，编译产物以及本地采集输出分别位于 `build/` 和 `runs/`。
