@@ -4,7 +4,7 @@ BPF_CFLAGS := $(shell pkg-config --cflags libbpf)
 BPF_LIBS := $(shell pkg-config --libs libbpf)
 
 .PHONY: all
-all: build/schedlens
+all: build/schedlens build/schedlens-lab build/schedlens-analyze
 
 build:
 	mkdir -p $@
@@ -20,3 +20,9 @@ build/sched.skel.h: build/sched.bpf.o
 
 build/schedlens: collector.cpp event.h build/sched.skel.h
 	$(CXX) -std=c++17 -Wall -Wextra -pthread -Ibuild $(BPF_CFLAGS) $< -o $@ $(BPF_LIBS)
+
+build/schedlens-lab: lab.cpp vendor/nlohmann/json.hpp | build
+	$(CXX) -std=c++17 -Wall -Wextra -Ivendor -pthread $< -o $@
+
+build/schedlens-analyze: analyze.cpp vendor/nlohmann/json.hpp | build
+	$(CXX) -std=c++17 -Wall -Wextra -Ivendor $< -o $@

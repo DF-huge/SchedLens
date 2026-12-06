@@ -164,7 +164,35 @@ void write_config(const fs::path &out, const Json &config)
     fs::rename(temporary, out / "config.json");
 }
 
-void run_lab(const Condition &condition, int seconds, const fs::path &out)
+void wait_for_start(const fs::path &out, const fs::path &start_file, long tid)
+{
+    if (start_file.empty()) {
+        std::string line;
+        if (!std::getline(std::cin, line))
+            throw std::runtime_error("Press Enter in this terminal after the collector attaches");
+        return;
+    }
+    if (fs::exists(start_file))
+        throw std::runtime_error("Use a new start file");
+
+    const auto temporary = out / "tid.txt.tmp";
+    std::ofstream file(temporary);
+    file << tid << '\n';
+    file.close();
+    if (!file)
+        throw std::runtime_error("Cannot write " + temporary.string());
+    fs::rename(temporary, out / "tid.txt");
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!fs::exists(start_file)) {
+        if (std::chrono::steady_clock::now() >= deadline)
+            throw std::runtime_error("Timed out waiting for " + start_file.string());
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+}
+
+void run_lab(const Condition &condition, int seconds, const fs::path &out,
+             const fs::path &start_file)
 {
     if (!fs::is_directory(out) || fs::exists(out / "config.json"))
         throw std::runtime_error("Create a fresh output directory for this run");
@@ -201,9 +229,7 @@ void run_lab(const Condition &condition, int seconds, const fs::path &out)
     write_config(out, config);
 
     std::cout << "target_tid=" << tid << std::endl;
-    std::string line;
-    if (!std::getline(std::cin, line))
-        throw std::runtime_error("Press Enter in this terminal after the collector attaches");
+    wait_for_start(out, start_file, tid);
 
     // The collector recognizes this local thread at the getpid tracepoint.
     syscall(SYS_getpid);
@@ -232,9 +258,10 @@ void run_lab(const Condition &condition, int seconds, const fs::path &out)
 
 int main(int argc, char *argv[])
 {
-    if (argc != 7 || std::string(argv[1]) != "--case" ||
-        std::string(argv[3]) != "--seconds" || std::string(argv[5]) != "--out") {
-        std::cerr << "Usage: schedlens-lab --case CASE --seconds SECONDS --out DIR\n";
+    if ((argc != 7 && argc != 9) || std::string(argv[1]) != "--case" ||
+        std::string(argv[3]) != "--seconds" || std::string(argv[5]) != "--out" ||
+        (argc == 9 && (std::string(argv[7]) != "--start-file" || !*argv[8]))) {
+        std::cerr << "Usage: schedlens-lab --case CASE --seconds SECONDS --out DIR [--start-file FILE]\n";
         return 1;
     }
 
@@ -244,7 +271,8 @@ int main(int argc, char *argv[])
         const int seconds = std::stoi(duration, &consumed);
         if (consumed != duration.size() || seconds < 1 || seconds > 60)
             throw std::runtime_error("Seconds must be an integer from 1 to 60");
-        run_lab(choose_condition(argv[2]), seconds, argv[6]);
+        const fs::path start_file = argc == 9 ? fs::path(argv[8]) : fs::path{};
+        run_lab(choose_condition(argv[2]), seconds, argv[6], start_file);
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;
