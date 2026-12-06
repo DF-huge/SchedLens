@@ -105,6 +105,40 @@ sed -n "${wake_line}p;${switch_line}p" "$run_dir/events.jsonl"
 
 本次实测的第一条样本指向原始第 8、52 行，两条记录的内核 TID 均为 1057。切入时间 1,369,624,017,063 ns 减去唤醒时间 1,369,526,300,540 ns，得到 97,716,523 ns，与 CSV 一致。整轮 P95 则来自 160 条有效样本，见上表。
 
+## 6A 五种条件重复实验
+
+先在 Ubuntu 项目目录构建程序。小规模试跑通过后再执行完整批次。命令中的输出目录需要是新目录。
+
+```bash
+make &&
+g++ -std=c++17 -O2 -Wall -Wextra -Ivendor study-summary.cpp -o build/study-summary &&
+sudo -v &&
+bash study.sh runs/study-smoke-01 1 baseline
+```
+
+试跑的 `quality.tsv` 中，baseline 为 `include` 后，再运行正式批次。
+
+```bash
+sudo -v && bash study.sh runs/study-01
+cat runs/study-01/study-summary.csv
+```
+
+`status.tsv` 记录单轮命令是否成功，`quality.tsv` 记录是否纳入统计。通过条件包括配置窗口有效、样本数大于零、采集零丢失、内核配对与离线配对一致。`study-summary.csv` 汇总合格轮次，`comparison.html` 提供逐轮浏览。每轮目录保留配置、原始事件和报告。
+
+2026-12-06 在 Ubuntu 24.04 / WSL2 上的正式批次有 25 轮，每种条件 5 轮。每轮设定运行 4 秒，睡眠周期 20 ms。逐轮核对到 4,769 组配对，全部与内核记录一致，采集丢失总数为 0。
+
+| 条件 | 有效轮次 | 样本总数 | 各轮 P95 的中位值（µs） | 各轮 P95 范围（µs） |
+| --- | ---: | ---: | ---: | ---: |
+| baseline | 5 | 986 | 40.822 | 35.159–42.582 |
+| load | 5 | 995 | 4.661 | 4.513–5.067 |
+| wide | 5 | 995 | 13.583 | 13.329–14.522 |
+| nice10 | 5 | 969 | 3,935.186 | 3,931.965–3,952.569 |
+| nice19 | 5 | 824 | 4,550.098 | 3,994.983–5,582.370 |
+
+`baseline`、`load`、`nice10` 和 `nice19` 的目标线程绑在 CPU 0，`wide` 允许目标线程在 CPU 0、1 上运行。`baseline` 无竞争线程，其余条件有两条竞争线程。`load` 和 `wide` 的目标实际 nice 为 0。结果反映本次配置下的测量，`load` 的 P95 低于 `baseline` 的原因仍需用独立的运行证据核对。
+
+样本可从 CSV 追到原始事件。`runs/study-01/r1-baseline/samples.csv` 第一条样本指向原始第 23、24 行，两条记录对应 TID 1357，切入减去唤醒为 10,309 ns。
+
 ## 提交方式
 
 每完成一个小功能并通过当前步骤的检查，就提交该功能的相关文件。提交说明写清改动和验证方法。工程文件放在仓库中，编译产物以及本地采集输出分别位于 `build/` 和 `runs/`。
