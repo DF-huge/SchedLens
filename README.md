@@ -169,6 +169,30 @@ trace-cmd dump -i runs/cross-trace/trace.dat --clock
 
 本样本 `trace-cmd` 的延迟比 SchedLens 多 1,180 ns（1.180 µs）。这是同一样本的读数差，差值来源和两套工具在整轮的差值分布需要更多证据。
 
+## 6C 开关采集的吞吐对照
+
+2026-12-07 在 Ubuntu 24.04 / WSL2 中使用同一个 baseline。六轮的目标都绑定 CPU 0，实际 nice 为 0，设定运行 4 秒，睡眠周期 20 ms，竞争线程数为 0。先关后开、再开后关、最后关后开。使用下列命令复现时，选择尚未使用的输出目录。
+
+```bash
+sudo -v &&
+bash run-one.sh baseline runs/overhead-01/off-01 --without-collector &&
+bash run-one.sh baseline runs/overhead-01/on-01 &&
+bash run-one.sh baseline runs/overhead-01/on-02 &&
+bash run-one.sh baseline runs/overhead-01/off-02 --without-collector &&
+bash run-one.sh baseline runs/overhead-01/off-03 --without-collector &&
+bash run-one.sh baseline runs/overhead-01/on-03 &&
+./build/study-summary overhead runs/overhead-01
+```
+
+`overhead.csv` 记录各轮实测工作量、用时和纳入判定。`overhead-summary.csv` 汇总合格轮次的吞吐中位值与范围。吞吐等于 `work_units / wall_seconds`。例如 `off-03` 完成 197 个工作单位，实测 4.014935281 秒，吞吐约为 49.067 工作单位/秒。
+
+| 采集 | 有效轮次 | 吞吐中位值（工作单位/秒） | 吞吐范围（工作单位/秒） |
+| --- | ---: | ---: | ---: |
+| 关闭 | 3 | 49.067 | 48.366–49.160 |
+| 开启 | 3 | 49.076 | 47.671–49.150 |
+
+六轮全部纳入。三次开启采集共 588 组有效配对，均与内核记录一致，采集丢失总数为 0。开启组的吞吐中位值比关闭组高约 0.009 工作单位/秒（0.0185%）。两组范围重叠，本次三轮对照未观察到稳定的吞吐下降。
+
 ## 提交方式
 
 每完成一个小功能并通过当前步骤的检查，就提交该功能的相关文件。提交说明写清改动和验证方法。工程文件放在仓库中，编译产物以及本地采集输出分别位于 `build/` 和 `runs/`。
