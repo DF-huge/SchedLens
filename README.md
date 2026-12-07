@@ -139,6 +139,36 @@ cat runs/study-01/study-summary.csv
 
 样本可从 CSV 追到原始事件。`runs/study-01/r1-baseline/samples.csv` 第一条样本指向原始第 23、24 行，两条记录对应 TID 1357，切入减去唤醒为 10,309 ns。
 
+## 6B 独立核对同一次唤醒和切入
+
+2026-12-07 在 Ubuntu 24.04 / WSL2 中，用 `trace-cmd 3.2.0` 和 SchedLens 同时观测一次 baseline。窗口 A 启动时长为 25 秒的录制，随后在窗口 B 立即运行 `bash run-one.sh baseline runs/cross-schedlens`。等待两边结束，再在 A 将录制转换成文本。以下目录名需尚未使用。
+
+```bash
+mkdir -p runs && mkdir -- runs/cross-trace &&
+sudo trace-cmd record -C mono -o "$PWD/runs/cross-trace/trace.dat" \
+    -e sched:sched_wakeup -e sched:sched_switch sleep 25
+```
+
+```bash
+sudo trace-cmd report -t -R -i runs/cross-trace/trace.dat > runs/cross-trace/trace.txt
+trace-cmd dump -i runs/cross-trace/trace.dat --clock
+```
+
+录制文件显示 `[mono]`。SchedLens 使用 `bpf_ktime_get_ns()` 记录纳秒。本轮有 192 组有效配对，采集丢失数为 0。以下取 `runs/cross-schedlens/samples.csv` 第 2 行，核对同一线程 TID 910 在 CPU 0 上的两个事件。
+
+| 工具与原始文件 | 唤醒行号与时间 | 切入行号与时间 | 切入减唤醒（ns） |
+| --- | --- | --- | ---: |
+| SchedLens `runs/cross-schedlens/events.jsonl` | 20，106,348,876,449 ns | 21，106,348,892,171 ns | 15,722 |
+| `trace-cmd` `runs/cross-trace/trace.txt` | 5603，106.348874589 s | 5604，106.348891491 s | 16,902 |
+
+先在同一份文件内用切入减去唤醒，统一换成纳秒后再比较。`trace-cmd` 的唤醒行含 `pid=910`，切入行含 `next_pid=910`，两行与 SchedLens 原始记录的 CPU、事件次序及时间位置吻合。使用 6A 编译出的工具可复算这一对。
+
+```bash
+./build/study-summary trace 106.348874589 106.348891491 15722
+```
+
+本样本 `trace-cmd` 的延迟比 SchedLens 多 1,180 ns（1.180 µs）。这是同一样本的读数差，差值来源和两套工具在整轮的差值分布需要更多证据。
+
 ## 提交方式
 
 每完成一个小功能并通过当前步骤的检查，就提交该功能的相关文件。提交说明写清改动和验证方法。工程文件放在仓库中，编译产物以及本地采集输出分别位于 `build/` 和 `runs/`。
