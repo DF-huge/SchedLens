@@ -1,0 +1,7 @@
+run,collector,work_units,wall_seconds,units_per_second,decision
+off-01,off,194,4.011094052,48.366,include
+off-02,off,197,4.007283076,49.160,include
+off-03,off,197,4.014935281,49.067,include
+on-01,on,191,4.006619456,47.671,include
+on-02,on,197,4.008116282,49.150,include
+on-03,on,197,4.014192779,49.076,include

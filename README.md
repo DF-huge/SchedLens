@@ -1,4 +1,14 @@
-# SchedLens
+# proj64 · SchedLens
+
+**参赛选题 · proj64**
+
+**作品主题 · 基于 eBPF 的 Linux 调度可观测性与教学实验**
+
+本作品围绕操作系统课程的线程调度，提供真实内核事件观测、延迟复算、受控对照实验和本机网页展示。 [华北区域赛官方页面](https://course.educg.net/pages/contest/contest.jsp?contestCID=0&contestID=0lrg4Bx0dd0&my=false)
+
+- [设计实现报告](docs/design-report.md)
+- [教学实验指导](docs/lab-guide.md)
+- [实验证据与复核方法](experiments/README.md)
 
 SchedLens 在 Linux 上采集调度事件，计算线程从被唤醒到开始使用 CPU 的等待时间。项目使用 eBPF C 和 C++17。当前开发环境为 Ubuntu 24.04 / WSL2。
 
@@ -208,6 +218,20 @@ bash run-one.sh baseline runs/overhead-01/on-03 &&
 | 开启 | 3 | 49.076 | 47.671–49.150 |
 
 六轮全部纳入。三次开启采集共 588 组有效配对，均与内核记录一致，采集丢失总数为 0。开启组的吞吐中位值比关闭组高约 0.009 工作单位/秒（0.0185%）。两组范围重叠，本次三轮对照未观察到稳定的吞吐下降。
+
+## 网页观测
+
+在 Ubuntu 的「我的 SchedLens」目录运行：
+
+```bash
+make web
+sudo -v
+./build/schedlens-web
+```
+
+在 Windows 浏览器打开 [本机观测页面](http://127.0.0.1:8765/)。选择条件后点「开始真实观测」，页面会更新最近事件，结束后显示有效配对数、P50、P95 和丢失数，并提供 HTML 报告。每轮文件写入独立的 `runs/web-…/result`。点「运行教学样例」可先核对 300 µs 的已知结果。
+
+服务只监听本机回环地址。真实采集需要在启动服务的同一个 Ubuntu 终端完成 `sudo -v`，服务本身使用普通用户启动。如果授权过期，按 `Ctrl+C` 停止服务，再执行上面的后两行。教学样例可以直接运行。如果 8765 被占用，可改用 `./build/schedlens-web 8766`，浏览器地址也换成 8766。
 
 ## 提交方式
 

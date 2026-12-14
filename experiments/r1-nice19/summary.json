@@ -1,0 +1,69 @@
+{
+  "capture_stats": {
+    "attempts": 3227,
+    "drops": 0,
+    "duplicates": 0,
+    "insert_failures": 0,
+    "kernel_tid": 1448,
+    "pending_exits": 0,
+    "received": 3227,
+    "reversed": 0,
+    "target_exited": true,
+    "type": "stats"
+  },
+  "diagnostics": {
+    "duplicates": 0,
+    "outside_window": 24,
+    "pending_at_end": 0,
+    "pending_exits": 0,
+    "reversed": 0,
+    "switch_without_wake": 0
+  },
+  "histogram": [
+    {
+      "count": 48,
+      "upper_ns": 10000
+    },
+    {
+      "count": 0,
+      "upper_ns": 50000
+    },
+    {
+      "count": 0,
+      "upper_ns": 100000
+    },
+    {
+      "count": 0,
+      "upper_ns": 500000
+    },
+    {
+      "count": 0,
+      "upper_ns": 1000000
+    },
+    {
+      "count": 116,
+      "upper_ns": null
+    }
+  ],
+  "kernel_comparison": {
+    "kernel_only": 0,
+    "kernel_samples": 164,
+    "matched": 164,
+    "offline_only": 0
+  },
+  "max_ns": 122068944,
+  "mean_ns": 4336888.3292682925,
+  "migration_count": 0,
+  "migrations": [],
+  "min_ns": 1089,
+  "n": 164,
+  "p50_ns": 3923900,
+  "p95_ns": 3994983,
+  "p99_ns": 69017661,
+  "samples_by_run_cpu": {
+    "0": 164
+  },
+  "scope": "configured_window",
+  "status": "ok",
+  "target_tid": 1448
+}
