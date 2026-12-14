@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f3ef">
+  <title>SchedLens 调度观测台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="frame top-inner">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>SchedLens</div>
+      <span class="connection" id="connection" data-tone="idle">正在连接</span>
+    </div>
+  </header>
+
+  <main class="frame">
+    <div class="page-title">
+      <div>
+        <h1>从唤醒到运行</h1>
+        <p>观测 Linux 线程获得 CPU 前的每一次等待。</p>
+      </div>
+      <span class="run-state" id="run-state" data-tone="idle" data-phase="idle" role="status">待运行</span>
+    </div>
+
+    <section class="setup" aria-label="实验控制">
+      <div class="setup-input">
+        <label for="condition">实验条件</label>
+        <div class="select-wrap">
+          <select id="condition">
+            <option value="baseline">基线 · 无额外竞争</option>
+            <option value="load">同核竞争</option>
+            <option value="wide">扩大 CPU 亲和性</option>
+            <option value="nice10">同核竞争 · nice 10</option>
+            <option value="nice19">同核竞争 · nice 19</option>
+          </select>
+        </div>
+      </div>
+      <p class="case-hint" id="case-hint">目标线程绑在一颗 CPU，运行约 4 秒。</p>
+      <div class="setup-actions">
+        <button class="secondary" id="fixture" type="button" disabled>运行教学样例</button>
+        <button class="primary" id="start" type="button" disabled><span class="play" aria-hidden="true"></span>开始真实观测</button>
+      </div>
+    </section>
+
+    <div id="error-block" class="error" hidden>
+      <p id="error-title" role="alert"></p>
+      <pre id="error-detail" hidden></pre>
+    </div>
+
+    <div class="trace-layout">
+      <section class="trace" aria-labelledby="trace-heading">
+        <header class="trace-heading">
+          <div>
+            <h2 id="trace-heading">调度时间线</h2>
+            <p id="run-label">等待实验开始</p>
+          </div>
+          <div class="legend" aria-label="图例">
+            <span><i class="wake-point" aria-hidden="true"></i>唤醒</span>
+            <span><i class="run-point" aria-hidden="true"></i>切入</span>
+          </div>
+        </header>
+
+        <div id="timeline-empty" class="timeline-empty">
+          <div class="empty-flow" aria-label="唤醒，然后等待，最后切入">
+            <div><i class="wake-point" aria-hidden="true"></i><b>唤醒</b><small>线程可以运行</small></div>
+            <div><i class="wait-line" aria-hidden="true"></i><b>等待</b><small>排队等 CPU</small></div>
+            <div><i class="run-point" aria-hidden="true"></i><b>切入</b><small>线程开始运行</small></div>
+          </div>
+          <p id="timeline-hint">运行教学样例，查看一组完整的唤醒和切入。</p>
+        </div>
+
+        <div id="timeline-data" class="timeline-data" hidden>
+          <div class="timeline-caption">
+            <p>每行以该次唤醒为 0，横线长度表示等待时长</p>
+            <span id="trace-count"></span>
+          </div>
+          <div id="timeline-list" class="timeline-list" role="group" aria-label="选择一条配对查看证据"></div>
+          <div id="timeline-axis" class="timeline-axis" aria-hidden="true"></div>
+        </div>
+
+        <div class="trace-footer"><span id="trace-footer">真实观测需先在 Ubuntu 启动终端完成 <code>sudo -v</code></span></div>
+      </section>
+
+      <section class="evidence" aria-labelledby="evidence-heading">
+        <div class="evidence-inner">
+          <h2 id="evidence-heading">样本证据</h2>
+          <div id="evidence-empty" class="evidence-empty">
+            <p>这一个等待时间怎么算？</p>
+            <div class="formula"><span>切入时间</span><b>−</b><span>唤醒时间</span></div>
+            <p>从时间线选一条配对，就能核对两个原始时间点。</p>
+          </div>
+
+          <div id="evidence-data" hidden>
+            <p id="pair-identity" class="pair-identity"></p>
+            <div class="sample-total"><strong id="pair-delay">—</strong><span>µs 等待</span></div>
+            <dl class="endpoints">
+              <div><dt><i class="wake-point" aria-hidden="true"></i>唤醒时间</dt><dd><span id="pair-wake"></span> <span>ns</span></dd></div>
+              <div><dt><i class="run-point" aria-hidden="true"></i>切入时间</dt><dd><span id="pair-switch"></span> <span>ns</span></dd></div>
+            </dl>
+            <p class="pair-check" id="pair-check"></p>
+          </div>
+
+          <div class="report-footer">
+            <a id="report" target="_blank" rel="noopener" hidden>打开完整报告 <span class="arrow" aria-hidden="true"></span></a>
+            <code id="output" hidden></code>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <dl class="metrics" aria-label="整轮统计">
+      <div><dt id="sample-label">有效配对</dt><dd id="samples">—</dd></div>
+      <div><dt title="约一半的样本延迟不超过这个值">P50 · 中位延迟</dt><dd><span id="p50">—</span> <small>µs</small></dd></div>
+      <div class="metric-accent"><dt title="至少 95% 的样本延迟不超过这个值">P95 · 尾部延迟</dt><dd><span id="p95">—</span> <small>µs</small></dd></div>
+      <div><dt>采集丢失</dt><dd id="drops">—</dd></div>
+    </dl>
+
+    <div class="details-layout">
+      <section class="details-panel" aria-labelledby="latency-heading">
+        <div class="details-heading">
+          <div><h2 id="latency-heading">延迟分布</h2><p class="hint">纵轴为配对数，横轴单位为 µs</p></div>
+          <span id="chart-source" class="hint chart-source">等待数据</span>
+        </div>
+        <div class="chart">
+          <div id="chart-y" class="chart-y" aria-hidden="true"></div>
+          <div class="chart-content">
+            <div class="chart-plot">
+              <ul id="chart-bars" class="chart-bars" aria-label="各延迟区间的配对数" hidden></ul>
+              <p id="chart-empty" class="chart-empty">启动实验后显示延迟分布</p>
+            </div>
+            <div id="chart-x" class="chart-x" aria-hidden="true"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="details-panel events" aria-labelledby="events-heading">
+        <div class="details-heading">
+          <h2 id="events-heading">最近事件</h2>
+          <p class="hint" id="event-count">等待采集</p>
+        </div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="最近调度事件表">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">事件</th>
+                <th scope="col">TID</th>
+                <th scope="col">CPU</th>
+                <th scope="col">时间（ns）</th>
+                <th scope="col">等待（µs）</th>
+              </tr>
+            </thead>
+            <tbody id="event-rows">
+              <tr class="placeholder"><td colspan="5">目标线程的唤醒、切入和配对记录会出现在这里。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

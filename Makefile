@@ -26,3 +26,9 @@ build/schedlens-lab: lab.cpp vendor/nlohmann/json.hpp | build
 
 build/schedlens-analyze: analyze.cpp vendor/nlohmann/json.hpp | build
 	$(CXX) -std=c++17 -Wall -Wextra -Ivendor $< -o $@
+
+.PHONY: web
+web: all build/schedlens-web
+
+build/schedlens-web: web-server.cpp vendor/nlohmann/json.hpp | build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Ivendor $< -o $@
