@@ -55,3 +55,18 @@ build/study-summary: study-summary.cpp vendor/nlohmann/json.hpp | build
 .PHONY: test-evidence
 test-evidence: test-classroom
 	bash tests/check-evidence.sh
+
+# WSL can also use Windows Node when the checkout is on a mounted drive.
+NODE ?= $(shell command -v node >/dev/null && echo node || echo node.exe)
+.PHONY: static-site test-static
+static-site: build/schedlens-analyze
+	@$(NODE) --version
+	@set -e; mkdir -p build/static-data; \
+	./build/schedlens-analyze report fixtures/example.jsonl --out build/static-data/fixture; \
+	for trial in experiments/r[1-5]-*; do \
+	  ./build/schedlens-analyze report "$$trial/events.jsonl" --out "build/static-data/$${trial##*/}"; \
+	done
+	$(NODE) web/offline/export.cjs
+
+test-static: static-site
+	$(NODE) tests/static-site.cjs
