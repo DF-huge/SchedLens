@@ -35,9 +35,17 @@ using Json = nlohmann::json;
 namespace {
 
 volatile std::sig_atomic_t stopping = 0;
-constexpr std::array<std::string_view, 8> conditions = {
-    "baseline", "load", "wide", "nice10", "nice19", "fixture", "replay-baseline", "replay-nice19"
-};
+constexpr std::array<std::string_view, 5> conditions = {"baseline","load","wide","nice10","nice19"};
+
+bool valid_case(const std::string& name) {
+    if (name == "fixture" || name == "migrate") return true;
+    for (const auto mode : conditions) {
+        if (name == mode || name == "replay-" + std::string(mode)) return true;
+        for (int round = 1; round <= 5; ++round)
+            if (name == "replay-r" + std::to_string(round) + "-" + std::string(mode)) return true;
+    }
+    return false;
+}
 
 void stop_server(int)
 {
@@ -196,8 +204,11 @@ struct Job {
     std::size_t line_number = 0;
     fs::path recording() const {
         if (fixture()) return "fixtures/example.jsonl";
-        if (condition == "replay-baseline") return "experiments/r1-baseline/events.jsonl";
-        if (condition == "replay-nice19") return "experiments/r1-nice19/events.jsonl";
+        if (condition.rfind("replay-", 0) == 0 && valid_case(condition)) {
+            auto run = condition.substr(7);
+            if (run.front() != 'r') run = "r1-" + run;
+            return fs::path("experiments") / run / "events.jsonl";
+        }
         return {};
     }
     bool fixture() const { return condition == "fixture"; }
@@ -372,6 +383,10 @@ void handle(int client, const Request& request, int port, std::optional<Job>& cu
             send_file(client, "web/index.html", "text/html; charset=utf-8");
         else if (request.path == "/style.css")
             send_file(client, "web/style.css", "text/css; charset=utf-8");
+        else if (request.path == "/course.js")
+            send_file(client, "web/course.js", "text/javascript; charset=utf-8");
+        else if (request.path == "/audit.csv")
+            send_file(client, "experiments/repetitions/audit.csv", "text/plain; charset=utf-8");
         else if (request.path == "/lesson.js")
             send_file(client, "web/lesson.js", "text/javascript; charset=utf-8");
         else if (request.path == "/scheduler.hpp")
@@ -428,7 +443,7 @@ void handle(int client, const Request& request, int port, std::optional<Job>& cu
         return;
     }
     const auto condition = body["case"].get<std::string>();
-    if (std::find(conditions.begin(), conditions.end(), condition) == conditions.end()) {
+    if (!valid_case(condition)) {
         reply_json(client, "400 Bad Request", {{"error", "Unknown experiment condition."}});
         return;
     }

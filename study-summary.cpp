@@ -57,6 +57,12 @@ Quality check_quality(const Json& config, const Json& summary, const std::string
     if (p95 < 0) return {"missing_or_invalid_data", std::nullopt};
     if (summary.at("capture_stats").at("drops") != 0) return {"drops", p95};
 
+    const auto& stats = summary.at("capture_stats");
+    if (!stats.at("target_exited").get<bool>() || stats.at("attempts") != stats.at("received") ||
+        stats.at("insert_failures") != 0 || stats.at("reversed") != 0)
+        return {"incomplete_capture", p95};
+    if (summary.contains("quality") && summary.at("quality").at("state") != "pass")
+        return {"review", p95};
     const auto& paired = summary.at("kernel_comparison");
     if (paired.at("matched") != count || paired.at("kernel_only") != 0 ||
         paired.at("offline_only") != 0)

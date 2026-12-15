@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
   <script src="/lesson.js" defer></script>
+  <script src="/course.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -23,6 +24,7 @@
         <button data-page="observe" aria-pressed="true">调度观测</button>
         <button data-page="compare" aria-pressed="false">对照分析</button>
         <button data-page="lab" aria-pressed="false">算法实验室</button>
+        <button data-page="course" aria-pressed="false">课堂练习</button>
       </nav>
       <span id="connection" data-tone="idle">正在连接</span>
     </div>
@@ -36,6 +38,7 @@
             <option value="wide">放宽绑核 · 可选两核</option>
             <option value="nice10">降低权重 · nice 10</option>
             <option value="nice19">最低权重 · nice 19</option>
+            <option value="migrate">专项 · 主动跨核迁移</option>
           </select></div>
       <div id="mode-list" role="group" aria-label="选择下一轮实验条件"></div>
       <div class="plan">
@@ -55,8 +58,9 @@
     </section>
     <div class="workspace">
       <div class="replays">
-        <span>免授权回放 <small>用实测记录重算</small></span>
-        <button data-replay="baseline" disabled>基线</button><button data-replay="nice19" disabled>同核 nice 19</button>
+        <span>实测回放</span>
+        <select id="round" aria-label="实测轮次"><option value="1">第 1 轮</option><option value="2">第 2 轮</option><option value="3">第 3 轮</option><option value="4">第 4 轮</option><option value="5">第 5 轮</option></select>
+        <button data-replay="baseline" disabled>基线</button><button data-replay="load" disabled>同核竞争</button><button data-replay="wide" disabled>可选两核</button><button data-replay="nice10" disabled>同核 nice 10</button><button data-replay="nice19" disabled>同核 nice 19</button>
       </div>
       <div class="view-title"><h2>唤醒到切入延迟</h2>
         <span id="run-state" data-tone="idle" data-phase="idle" role="status">待运行</span>
@@ -78,6 +82,7 @@
       <h2 id="read-title">线程醒了，要等多久才能用上 CPU？</h2>
       <p id="read-result">每次从唤醒到切入，算一组样本。P50、P95、P99 是同一批等待时间排好序后，分别在 50%、95%、99% 位置的值。1 毫秒等于 1,000 微秒。</p>
       <p id="read-quality"></p>
+      <details id="audit-box" hidden><summary>核对线程身份、窗口、CPU 用时和迁移</summary><div id="audit-output"></div></details>
       <details id="why"><summary>查看调度机制与代码路径</summary>
         <p id="read-evidence"></p><p id="read-why"></p>
         <ol class="pathway">
@@ -246,6 +251,14 @@
     <details id="source-view" class="sheet"><summary>展开实际运行的 C++ 源码 · scheduler.hpp</summary>
       <p>先看 Task 的三个变量，再看 simulate 的循环。ready 是排队的任务，running 是正在执行的编号，left 保存每个任务还需要几格。</p><pre id="source-code"></pre>
     </details>
+  </section>
+  <section class="page frame" id="course" hidden aria-label="课堂练习">
+    <div class="chapter"><small>实验课 / 03</small><h2>用一条记录解释一个结论</h2>
+      <p>四个任务各 25 分。先按提示在其他页面找证据，再回来答题。点击核对可修改答案，下载的 Markdown 记录可用 Obsidian 打开。</p></div>
+    <div id="assignments"></div>
+    <div class="toolbar"><div class="choices"><button id="grade">核对答案</button><button id="save-work" disabled>下载学习记录</button></div>
+      <strong id="score" role="status"></strong></div>
+    <p>评分只覆盖四个客观问题。课堂讲评时还要展示原始行号、单位和对照变量，并解释结论的适用范围。</p>
   </section>
 </body>
 </html>

@@ -239,6 +239,31 @@ void write_report(const fs::path &input, const fs::path &dir, const Json &summar
     html_row(html, {to_micros(summary.at("p50_ns")), to_micros(summary.at("p95_ns")),
                     to_micros(summary.at("p99_ns"))});
     html << "</table><h2>性能分析</h2>";
+    const auto& quality = summary.at("quality");
+    html << "<p>质量核验　" << (quality.at("state") == "pass" ? "通过" :
+        quality.at("state") == "offline" ? "离线样例" : "待复核");
+    for (const auto& reason : quality.at("issues")) html << " · " << escaped_html(reason.get<std::string>());
+    html << "</p>";
+    if (summary.contains("thread_cpu_ns")) {
+        html << "<h2>各线程实际使用的 CPU 时间</h2><p>按线程 CPU 时钟计量，包含本线程执行开销，睡眠不计。竞争者停止时间与目标窗口有少量边界差。</p><table>";
+        html_row(html, {"线程","CPU 时间（µs）"}, "th");
+        int i = 0;
+        for (const auto& t : summary.at("thread_cpu_ns")) {
+            html_row(html, {i ? "竞争者 " + std::to_string(i) : "目标", to_micros(t)});
+            ++i;
+        }
+        html << "</table>";
+    }
+    if (summary.contains("affinity_steps"))
+        html << "<p>主动改绑 " << summary.at("affinity_steps").size() << " 次，内核窗口内迁移 "
+             << summary.at("migration_count") << " 次。两种计数独立核验。</p>";
+    if (!summary.at("migrations").empty()) {
+        html << "<h2>窗口内迁移</h2><table>";
+        html_row(html, {"原始行","线程","源 CPU","目标 CPU","时间（ns）"}, "th");
+        for (const auto& m : summary.at("migrations"))
+            html_row(html, {m.at("line").dump(),m.at("tid").dump(),m.at("from_cpu").dump(),m.at("to_cpu").dump(),m.at("ns").dump()});
+        html << "</table>";
+    }
     if (sample) {
         const auto& a = summary.at("longest_wait");
         const auto& check = summary.at("kernel_comparison");
@@ -251,7 +276,9 @@ void write_report(const fs::path &input, const fs::path &dir, const Json &summar
                  << "，实际 nice " << escaped_html(a.at("actual_nice").dump())
                  << "，额外竞争线程 " << escaped_html(a.at("competitor_count").dump()) << " 条。</p>";
             const auto mode = a.value("case", std::string{});
-            if (mode == "wide")
+            if (mode == "migrate")
+                html << "<p>可用 CPU 列初始掩码。主动改绑用于观察迁移，单独运行，不纳入五组对照。</p>";
+            else if (mode == "wide")
                 html << "<p>对比同核竞争组。放宽亲和性允许换核，请核对下方实际切入的 CPU 分布。</p>";
             else if (mode == "nice19" || mode == "nice10")
                 html << "<p>与同核 nice 0 比较。目标 nice 增大时，在同组普通线程竞争下相对权重降低，可能更久才轮到它。重点比较 P99 和超过 1 毫秒的比例。</p>";
@@ -399,6 +426,7 @@ int compare_runs(const fs::path &root, const fs::path &out)
                 if (!capture.is_null()) cells[7] = capture.at("drops").dump();
                 if (cells[8] == "ok") {
                     cells[8] = summary.value("status", std::string{"ok"});
+                    if (summary.contains("quality") && summary.at("quality").at("state") == "review") cells[8] = "review";
                     if (!capture.is_null() && capture.at("drops").get<unsigned long long>() > 0)
                         cells[8] = "drops_reported";
                 }
@@ -445,6 +473,8 @@ int analyze(const fs::path &input, const fs::path &out, bool report)
     using SampleKey = std::tuple<int, Nanoseconds, Nanoseconds, int>;
     std::multiset<SampleKey> offline_samples, kernel_samples;
     std::optional<int> target;
+    std::size_t raw_events = 0;
+    Json mapping = nullptr;
     std::size_t line_no = 0;
     std::size_t duplicates = 0, no_wakeup = 0, reversed = 0;
     std::size_t pending_exits = 0, outside_window = 0;
@@ -455,7 +485,9 @@ int analyze(const fs::path &input, const fs::path &out, bool report)
         try {
             const auto row = Json::parse(line);
             const auto type = row.at("type").get<std::string>();
+            if (type != "ready" && type != "stats") ++raw_events;
             if (type == "ready") {
+                mapping = row;
                 target = row.at("tid").get<int>();
             } else if (type == "stats") {
                 capture_stats = row;
@@ -559,6 +591,40 @@ int analyze(const fs::path &input, const fs::path &out, bool report)
                                      {"kernel_only", kernel_count - matched},
                                      {"offline_only", offline_samples.size() - matched}};
 
+    summary["identity"] = mapping;
+    summary["event_rows"] = raw_events;
+    Json issues = Json::array();
+    const auto config_path = input.parent_path() / "config.json";
+    if (fs::exists(config_path)) {
+        auto config = read_json(config_path);
+        if (config.contains("target_tid") && (!mapping.is_object() ||
+            mapping.value("local_tid", -1) != config.at("target_tid"))) issues.push_back("本地线程号不一致");
+        if (config.contains("target_cpu_ns")) {
+            Json times = Json::array({config.at("target_cpu_ns")});
+            for (const auto& worker : config.at("competitors")) times.push_back(worker.at("cpu_ns"));
+            summary["thread_cpu_ns"] = times;
+        }
+        if (config.contains("affinity_steps")) summary["affinity_steps"] = config.at("affinity_steps");
+    }
+    if (latencies.empty()) issues.push_back("无有效样本");
+    if (reversed || !pending.empty()) issues.push_back("离线时间逆序或起点未闭合");
+    if (capture_stats.is_object()) {
+        const auto& a = capture_stats;
+        if (!window.start) issues.push_back("缺少测量窗口");
+        if (a.value("drops", -1LL) != 0) issues.push_back("有丢失或缺少丢失计数");
+        if (a.value("received", -1LL) != static_cast<long long>(raw_events) ||
+            a.value("attempts", -1LL) != static_cast<long long>(raw_events) + a.value("drops", 0LL))
+            issues.push_back("发送、接收与事件行数不一致");
+        if (a.value("insert_failures", -1) != 0 || a.value("reversed", -1) != 0)
+            issues.push_back("内核配对异常或计数缺失");
+        if (!a.value("target_exited", false)) issues.push_back("未确认目标退出");
+        if (!target || !mapping.is_object() || a.value("kernel_tid",-1) != *target ||
+            mapping.value("kernel_tid",-1) != *target) issues.push_back("内核线程号不一致");
+        if (matched != kernel_count || matched != latencies.size()) issues.push_back("双路径配对不一致");
+    } else if (window.start || (mapping.is_object() && mapping.value("source","") == "ebpf"))
+        issues.push_back("缺少采集统计");
+    summary["quality"] = {{"issues", issues}, {"state", !issues.empty() ? "review" :
+        capture_stats.is_object() ? "pass" : "offline"}};
     if (longest) {
         summary["longest_wait"] = explain_wait(input, *longest);
         if (window.start) {

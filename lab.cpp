@@ -1,6 +1,7 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -38,6 +39,7 @@ Condition choose_condition(const std::string &name)
 {
     if (name == "baseline") return {name, 1, 0, 0};
     if (name == "load")     return {name, 1, 2, 0};
+    if (name == "migrate")  return {name, 2, 0, 0};
     if (name == "wide")     return {name, 2, 2, 0};
     if (name == "nice10")   return {name, 1, 2, 10};
     if (name == "nice19")   return {name, 1, 2, 19};
@@ -93,6 +95,14 @@ std::int64_t monotonic_ns()
     return now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
 }
 
+std::int64_t thread_cpu_ns()
+{
+    timespec now{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0)
+        throw syscall_error("thread CPU clock");
+    return now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
+}
+
 void do_one_work_unit()
 {
     volatile std::uint64_t value = 1;
@@ -106,7 +116,8 @@ public:
     {
         std::promise<Json> prepared;
         auto ready = prepared.get_future();
-        threads.emplace_back([this, cpu, info = std::move(prepared)]() mutable {
+        const auto index = threads.size();
+        threads.emplace_back([this, cpu, index, info = std::move(prepared)]() mutable {
             try {
                 bind_current_thread({cpu});
                 const int nice = read_nice();
@@ -122,8 +133,14 @@ public:
 
             while (!started.load() && !stopped.load())
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            while (!stopped.load())
-                do_one_work_unit();
+            try {
+                const auto begin = thread_cpu_ns();
+                while (!stopped.load()) do_one_work_unit();
+                cpu_times.at(index) = thread_cpu_ns() - begin;
+            } catch (...) {
+                // A missing clock must never look like zero CPU use.
+                cpu_times.at(index) = -1;
+            }
         });
         return ready.get();
     }
@@ -141,6 +158,9 @@ public:
                 thread.join();
         }
     }
+
+    // Only read after all workers have joined. All presets use at most two.
+    std::array<std::int64_t, 2> cpu_times{};
 
     ~Competitors()
     {
@@ -204,7 +224,8 @@ void run_lab(const Condition &condition, int seconds, const fs::path &out,
     const int cpu_a = available.front();
     const std::vector<int> wanted(available.begin(),
                                   available.begin() + condition.target_cpu_count);
-    bind_current_thread(wanted);
+    const bool move = condition.name == "migrate";
+    bind_current_thread(move ? std::vector<int>{cpu_a} : wanted);
 
     Competitors competitors;
     Json competitor_info = Json::array();
@@ -235,6 +256,9 @@ void run_lab(const Condition &condition, int seconds, const fs::path &out,
     syscall(SYS_getpid);
     const auto start = monotonic_ns();
     const auto deadline = start + seconds * INT64_C(1000000000);
+    const auto cpu_begin = thread_cpu_ns();
+    auto moves = Json::array();
+    std::size_t current = 0;
     competitors.start();
 
     std::uint64_t work_units = 0;
@@ -244,13 +268,34 @@ void run_lab(const Condition &condition, int seconds, const fs::path &out,
             break;
         do_one_work_unit();
         ++work_units;
+        // Separate intervention, never included in the five-condition batch.
+        if (move && work_units % 10 == 0) {
+            const auto before = monotonic_ns();
+            const auto next = 1 - current;
+            bind_current_thread({wanted[next]});
+            const int actual = sched_getcpu();
+            if (actual != wanted[next]) throw std::runtime_error("CPU move not confirmed");
+            moves.push_back({{"from", wanted[current]}, {"to", actual},
+                             {"start_ns", before}, {"end_ns", monotonic_ns()}});
+            current = next;
+        }
     }
+    const auto cpu_used = thread_cpu_ns() - cpu_begin;
     const auto finish = monotonic_ns();
     competitors.finish();
 
     config["window_start_ns"] = start;
     config["window_end_ns"] = finish;
     config["wall_seconds"] = (finish - start) / 1e9;
+    config["target_cpu_ns"] = cpu_used;
+    for (std::size_t i = 0; i < competitor_info.size(); ++i) {
+        if (competitors.cpu_times[i] < 0) throw std::runtime_error("Missing competitor CPU time");
+        config["competitors"][i]["cpu_ns"] = competitors.cpu_times[i];
+    }
+    if (move) {
+        config["affinity_steps"] = moves;
+        config["final_target_cpus"] = read_affinity();
+    }
     config["work_units"] = work_units;
     write_config(out, config);
     std::cout << "done work_units=" << work_units << '\n';

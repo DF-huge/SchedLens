@@ -22,7 +22,7 @@ for (const btn of document.querySelectorAll("[data-page],[data-open]"))
 
 // Keep archived trials separate from measurements made on this page.
 let trials = [], metric = "p99", selected = "load";
-const modesForChart = Object.keys(guidance);
+const modesForChart = Object.keys(guidance).filter(mode => mode !== "migrate");
 const median = values => {
   const list = values.slice().sort((a,b) => a - b);
   const middle = Math.floor(list.length / 2);
@@ -73,7 +73,7 @@ function drawComparison() {
   }
   setText("compare-source", saved ? (rows.length ? "来自 experiments/repetitions/trials.csv 的 " + rows.length +
     " 轮记录。每组取各轮分位数的中位数。条长为线性比例，较短时请读数字。" : "未读到实测存档，请检查 trials.csv。") :
-    "只保留本页打开后收到的各条件最近一次实测结果，刷新后清空。回放与样例不计入。");
+    "只保留本页收到的各条件最近一次通过质量检查的实测结果，刷新后清空。回放与样例不计入。");
   const table = byId("trial-rows");
   table.replaceChildren();
   for (const r of rows) {

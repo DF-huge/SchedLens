@@ -1,0 +1,62 @@
+{
+  "actual_nice": 10,
+  "actual_target_cpus": [
+    0
+  ],
+  "available_cpus": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+  ],
+  "case": "nice10",
+  "competitor_count": 2,
+  "competitors": [
+    {
+      "actual_cpus": [
+        0
+      ],
+      "actual_nice": 0,
+      "tid": 1076
+    },
+    {
+      "actual_cpus": [
+        0
+      ],
+      "actual_nice": 0,
+      "tid": 1077
+    }
+  ],
+  "cpu_a": 0,
+  "requested_nice": 10,
+  "seconds": 4,
+  "sleep_ms": 20,
+  "target_cpus": [
+    0
+  ],
+  "target_tid": 1074,
+  "wall_seconds": 4.012779052,
+  "window_end_ns": 3371944468631,
+  "window_start_ns": 3367931689579,
+  "work_units": 193
+}

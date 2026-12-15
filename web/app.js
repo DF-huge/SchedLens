@@ -12,6 +12,7 @@ const cases = {
   nice19: ["同核 · nice 19", "目标线程使用 nice 19，竞争线程维持 nice 0。"],
   "replay-baseline": ["实测回放 · 基线"],
   "replay-nice19": ["实测回放 · 同核 nice 19"],
+  migrate: ["主动迁移专项", "每完成 10 个工作单位，把目标改绑到另一颗 CPU。无额外竞争，单独核验。"],
   fixture: ["教学样例", "使用预设事件演示配对。"]
 };
 const eventNames = { wake: "唤醒", switch: "切换", sample: "内核配对", migrate: "迁移", exit: "退出" };
@@ -327,6 +328,7 @@ function updateControls() {
   const disabled = !ready || starting || currentState === "running";
   startButton.disabled = disabled;
   fixtureButton.disabled = disabled;
+  byId("round").disabled = disabled;
   for (const button of document.querySelectorAll("[data-replay]")) button.disabled = disabled;
   selector.disabled = starting || currentState === "running";
   for (const button of modes) button.disabled = selector.disabled;
@@ -348,6 +350,7 @@ function showError(title, detail = "") {
 }
 
 const guidance = {
+  migrate: ["改变允许的 CPU 后，内核记录了几次迁移？", "改绑是实验干预，迁移是内核事件。比较实际改绑和迁移的方向、时间。迁移发生在两次唤醒之间时，它也可能不属于任何一段等待。"],
   baseline: ["没有额外对手时，线程醒来能立刻运行吗？", "系统任务也可能使用这颗 CPU。用这组作参照，再加入两个竞争线程。"],
   load: ["三个线程共用一颗 CPU，少数等待会变长吗？", "目标线程睡眠时，另外两条线程仍能运行。唤醒后谁先用 CPU 取决于调度器，比较基线与本组的 P50 和 P99。"],
   wide: ["多给目标一个去处，能避开拥挤吗？", "亲和性限定线程能在哪些 CPU 上运行。放宽范围后目标有机会避开竞争，但一次只能用一颗。请核对实际切入分布。"],
@@ -365,27 +368,27 @@ function element(tag, text, className) {
 
 function showPlan(mode) {
   const diagram = byId("cpu-plan");
-  const wide = mode === "wide";
+  const wide = mode === "wide" || mode === "migrate";
   const target = mode === "nice19" ? 19 : mode === "nice10" ? 10 : 0;
   diagram.replaceChildren();
   for (const cpu of wide ? ["A", "B"] : ["A"]) {
     const line = element("div", "CPU " + cpu);
-    if (cpu === "A") line.append(element("b", wide ? "目标可选" : "目标"));
-    else line.append(element("b", "目标可选"));
-    if (mode !== "baseline" && cpu === "A") line.append(element("span", "对手 × 2"));
+    if (cpu === "A") line.append(element("b", mode === "migrate" ? "首先运行" : wide ? "目标可选" : "目标"));
+    else line.append(element("b", mode === "migrate" ? "交替运行" : "目标可选"));
+    if (mode !== "baseline" && cpu === "A" && mode !== "migrate") line.append(element("span", "对手 × 2"));
     diagram.append(line);
   }
-  diagram.append(element("small", "目标 nice " + target + (mode === "baseline" ? " · 无额外对手" : " · 对手 nice 0")));
+  diagram.append(element("small", "目标 nice " + target + (mode === "baseline" || mode === "migrate" ? " · 无额外对手" : " · 对手 nice 0")));
   setText("question", guidance[mode][0]);
 }
 
 function explain(run) {
   const s = run.summary;
   const a = s?.longest_wait;
-  const mode = run.condition?.replace("replay-", "");
+  const mode = run.condition?.replace(/^replay-(?:r[1-5]-)?/, "");
   const replay = run.condition?.startsWith("replay-");
   const fixture = mode === "fixture";
-  const prefix = replay ? "实测回放" : fixture ? "固定样例" : "本机实测";
+  const prefix = replay ? "实测回放 · 第 " + (run.condition.match(/-r([1-5])-/)?.[1] || 1) + " 轮" : fixture ? "固定样例" : "本机实测";
   setText("read-quality", "");
   setText("read-evidence", "");
   setText("read-why", "");
@@ -395,7 +398,7 @@ function explain(run) {
     setText("read-result", "一次唤醒配上同一线程的下一次切入，算一组样本。按等待时间从短到长排序，P50、P95、P99 分别取 50%、95%、99% 位置的值。1 毫秒等于 1,000 微秒。");
     return;
   }
-  if (!fixture && !replay) realRuns.set(mode, {name:run.folder.split("/")[1], mode, n:s.n,
+  if (!fixture && !replay && mode !== "migrate" && s.quality?.state === "pass") realRuns.set(mode, {name:run.folder.split("/")[1], mode, n:s.n,
     p50:s.p50_ns, p95:s.p95_ns, p99:s.p99_ns, drops:s.capture_stats?.drops, matched:s.kernel_comparison.matched});
   const slow = s.histogram.at(-1).count;
   const rank = Math.ceil(95 * s.n / 100);
@@ -406,9 +409,9 @@ function explain(run) {
     "。切入分布：" + Object.entries(s.samples_by_run_cpu).map(([cpu,n]) => "CPU " + cpu + " 共 " + n + " 次").join("，") + "。");
   if (!fixture) {
     const check = s.kernel_comparison;
-    const warn = s.capture_stats?.drops !== 0 || check.kernel_only || check.offline_only || s.capture_stats?.insert_failures;
+    const warn = s.quality?.state === "review" || s.capture_stats?.drops !== 0 || check.kernel_only || check.offline_only || s.capture_stats?.insert_failures;
     setText("read-quality", "内核与离线一致 " + check.matched + " 组 · 迁移 " + s.migration_count + " 次" +
-      (warn ? " · 采集或配对需复核，先检查完整报告" : " · 在「对照分析」查看组间差异"));
+      (warn ? " · 采集或配对需复核，先检查完整报告" : mode === "migrate" ? " · 专项独立记录，不纳入五组对照" : " · 在「对照分析」查看组间差异"));
   }
   if (a) {
     setText("read-evidence", "最长等待来自原始第 " + a.wake_line + " → " + a.run_line +
@@ -495,7 +498,8 @@ function render(run) {
   setText("run-state", label);
   stateBadge.dataset.tone = tone;
   stateBadge.dataset.phase = run.state;
-  const labelParts = [cases[run.condition]?.[0], run.tid == null ? null : "目标 TID " + run.tid];
+  const archive = run.condition?.match(/^replay-r([1-5])-(.+)$/);
+  const labelParts = [archive ? "回放第 " + archive[1] + " 轮 · " + cases[archive[2]][0] : cases[run.condition]?.[0], run.tid == null ? null : "目标 TID " + run.tid];
   setText("run-label", labelParts.filter(Boolean).join(" · ") || "等待实验开始");
 
   const summary = run.summary;
@@ -513,6 +517,7 @@ function render(run) {
   if (lastEvents !== eventKey) {
     lastRun = run;
     explain(run);
+    if (typeof auditRun === "function") auditRun(run);
     showEvents(run);
     if (!byId("compare").hidden && typeof drawComparison === "function") drawComparison();
     lastEvents = eventKey;
@@ -585,7 +590,7 @@ for (const button of document.querySelectorAll("[data-replay]"))
   button.onclick = () => {
     selector.value = button.dataset.replay;
     updateHint();
-    start("replay-" + button.dataset.replay);
+    start("replay-r" + byId("round").value + "-" + button.dataset.replay);
   };
 selector.addEventListener("change", updateHint);
 startButton.addEventListener("click", () => start(selector.value));
@@ -593,7 +598,7 @@ fixtureButton.addEventListener("click", () => start("fixture"));
 updateHint();
 prepareChart();
 window.addEventListener("DOMContentLoaded", () => {
-  if (typeof drawComparison !== "function") {
+  if (typeof drawComparison !== "function" || typeof auditRun !== "function") {
     showError("页面和服务版本不一致。在启动服务的终端按 Ctrl+C，执行 make web，再执行 sudo -v 和 ./build/schedlens-web，最后刷新页面。");
     return;
   }

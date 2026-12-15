@@ -339,3 +339,14 @@ details{margin-top:12px}
   .pathway{grid-template-columns:1fr}
   #event-rows li{grid-template-columns:59px minmax(0,1fr);padding:7px}
 }
+
+#assignments{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:24px}
+#assignments legend{font-size:17px;padding:0 10px;color:var(--end)}
+#assignments label{display:flex;align-items:center;gap:9px;padding:10px 5px;cursor:pointer}
+#assignments input{width:auto;accent-color:var(--accent)}
+#assignments .feedback,#score{color:var(--accent)}
+.replays select{padding:7px;background:var(--panel)}
+#audit-output{max-height:275px;overflow:auto}
+@media(max-width:1180px){nav{margin-left:0;gap:8px}h1{display:none}}
+@media(max-width:820px){#assignments{grid-template-columns:100%}nav{gap:3px}nav button{font-size:13px;padding-inline:3px}}
+@media(max-width:400px){nav button{font-size:12px}}

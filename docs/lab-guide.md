@@ -70,7 +70,29 @@ bash run-one.sh nice19 runs/lab-nice19
 
 ### 从代码理解规则
 
-打开 [scheduler.hpp](../scheduler.hpp)，从 `simulate` 的循环读起。每次循环前进一格。`ready` 存排队的任务编号，`running` 表示当前任务，−1 表示空闲。读到 `tasks[best].priority < tasks[running].priority` 时，想一想 B 为什么可以打断 A。最后看 `--left[running]` 如何扣掉一格工作量。运行 `make test-classroom` 核对算法、样例和两轮实测回放。
+打开 [scheduler.hpp](../scheduler.hpp)，从 `simulate` 的循环读起。每次循环前进一格。`ready` 存排队的任务编号，`running` 表示当前任务，−1 表示空闲。读到 `tasks[best].priority < tasks[running].priority` 时，想一想 B 为什么可以打断 A。最后看 `--left[running]` 如何扣掉一格工作量。运行 `make test-evidence` 核对算法、样例、25 轮实测及跨工具结果。
+
+## 专项 · 观察主动跨核迁移
+
+1. 先回放第 1 轮 wide，记录目标允许使用的 CPU，再看 199 次切入分别在哪颗 CPU 上发生。打开核对信息，看有没有 migrate。
+2. 无采集权限时运行教学样例。第 4 行记录从 CPU 0 到 CPU 1 的迁移，第 5 行才结束等待。把第 4 行当作终点会少算 220 µs。
+3. 有两颗可用逻辑 CPU 且已按 README 启动真实观测时，选择「专项 · 主动跨核迁移」并开始。目标完成每 10 份工作后改变一次运行位置。也可在项目根目录独立运行以下命令。
+
+```bash
+make web && sudo -v &&
+mkdir -p runs && demo=$(mktemp -d runs/move-XXXXXXXX) &&
+bash run-one.sh migrate "$demo/result" &&
+grep -n 'migrate' "$demo/result/events.jsonl"
+```
+
+4. 查看 config.json 中的 affinity_steps，再将 events.jsonl 的迁移行号、时间、起止 CPU 与网页核对。查看 samples.csv 的切入 CPU。若没有 migrate，记录“窗口内未观测到迁移”，再检查窗口、目标 TID 和丢失情况。改绑次数与事件数分别填写。
+5. 新采集的 target_cpu_ns 是目标实际占用 CPU 的时间。除以 1,000,000 得毫秒。它不含线程睡眠和等待，与唤醒延迟分别记录。
+
+## 课堂练习与复盘
+
+在「课堂练习」里完成四题，检查错题后下载记录，在 Obsidian 补上一次手算、一个对照表和一个还未排除的解释。答题记录由浏览器下载，不会自动写入仓库。教师参考[报告附录 D](design-report.md)。
+
+![课堂练习](screenshots/course.png)
 
 ## 实验记录模板
 

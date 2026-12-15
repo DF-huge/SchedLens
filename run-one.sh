@@ -16,7 +16,7 @@ if (( $# == 3 )); then
     mode=off
 fi
 case "$condition" in
-    baseline|load|wide|nice10|nice19) ;;
+    baseline|load|wide|nice10|nice19|migrate) ;;
     *) printf 'Unknown case: %s\n' "$condition" >&2; exit 2 ;;
 esac
 programs=(schedlens-lab)

@@ -4,7 +4,7 @@ BPF_CFLAGS = $(shell pkg-config --cflags libbpf)
 BPF_LIBS = $(shell pkg-config --libs libbpf)
 
 .PHONY: all
-all: build/schedlens build/schedlens-lab build/schedlens-analyze
+all: build/study-summary build/schedlens build/schedlens-lab build/schedlens-analyze
 
 build:
 	mkdir -p $@
@@ -34,7 +34,7 @@ build/schedlens-web: web-server.cpp scheduler.hpp vendor/nlohmann/json.hpp | bui
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Ivendor $< -o $@
 
 .PHONY: classroom test-lesson
-classroom: build/schedlens-analyze build/schedlens-web
+classroom: build/cross-check build/study-summary build/schedlens-analyze build/schedlens-web
 
 build/test-lesson: tests/scheduler.cpp scheduler.hpp | build
 	$(CXX) -std=c++17 -Wall -Wextra -I. $< -o $@
@@ -45,3 +45,13 @@ test-lesson: build/test-lesson
 .PHONY: test-classroom
 test-classroom: classroom test-lesson
 	bash tests/check-replay.sh
+
+build/cross-check: cross-check.cpp vendor/nlohmann/json.hpp | build
+	$(CXX) -std=c++17 -Wall -Wextra -Ivendor $< -o $@
+
+build/study-summary: study-summary.cpp vendor/nlohmann/json.hpp | build
+	$(CXX) -std=c++17 -Wall -Wextra -Ivendor $< -o $@
+
+.PHONY: test-evidence
+test-evidence: test-classroom
+	bash tests/check-evidence.sh

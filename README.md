@@ -2,11 +2,11 @@
 
 **参赛选题 · proj64**
 
-**作品主题 · 基于 eBPF 的 Linux 调度可观测性与教学实验**
+**作品主题 · 基于 eBPF 的 Linux 进程调度行为可观测与延迟归因教学实验平台**
 
 本作品围绕操作系统课程的线程调度，提供真实内核事件观测、延迟复算、受控对照实验和本机网页展示。 [华北区域赛官方页面](https://course.educg.net/pages/contest/contest.jsp?contestCID=0&contestID=0lrg4Bx0dd0&my=false)
 
-- [设计实现报告](docs/design-report.md)
+- [系统设计与实现报告](docs/design-report.md) · [章节与验收证据对照](docs/coverage.md)
 - [打开网页与课堂演示](#网页观测)
 - [教学实验指导](docs/lab-guide.md)
 - [实验证据与复核方法](experiments/README.md)
@@ -29,7 +29,7 @@ SchedLens 在 Linux 上采集调度事件，计算线程从被唤醒到开始使
 | 4A–4C 调度对照 | 分别改变同核竞争、目标 CPU 亲和性、目标 nice | 三组对照均通过采集核对。4C 的 nice 对照及原始行号见下方实验记录。 |
 | 5A–5C 报告与一键实验 | 生成单轮 HTML、多轮对比，并用脚本串起负载、采集和分析 | 一键 baseline 得到 197 组有效配对，采集丢失 0，P95 为 34.751 µs。 |
 | 6A 多轮复测 | 对 baseline、load、wide、nice10、nice19 分别重复试验 | 正式批次共 25 轮，4,769 组配对均与内核一致，采集丢失 0。 |
-| 6B–6C 交叉核验与采集开销 | 用 `trace-cmd` 核对同一对事件，并以相同负载做开关对照 | 同一样本的两个工具读数相差 1,180 ns。开关各有三轮合格，本次未观察到稳定的吞吐下降。 |
+| 6B–6C 交叉核验与采集开销 | 用 `trace-cmd` 核对同一对事件，并以相同负载做开关对照 | 192 组延迟绝对差 P50 为 2,066 ns。开关各有三轮合格，本次未观察到稳定的吞吐下降。 |
 
 Git 中的首个快照收录了 2B.2 到 3A.3 的原型演进，后续实验有独立提交。 [首个快照 `3ee0b94`](https://github.com/DF-huge/SchedLens/commit/3ee0b94)
 
@@ -48,7 +48,7 @@ Git 中的首个快照收录了 2B.2 到 3A.3 的原型演进，后续实验有�
 | [scheduler.hpp](scheduler.hpp) | 单 CPU 模拟器，支持先来先服务、时间片轮转和两种优先级算法 |
 | [web-server.cpp](web-server.cpp) | 本机 HTTP 服务、实测回放、实验启动与调度计算接口 |
 | [web/](web/) | index.html 页面结构，style.css 布局，app.js 观测与证据，lesson.js 对照与教学交互 |
-| [tests/](tests/) | 调度顺序、边界条件和两轮真实记录的回归测试 |
+| [tests/](tests/) | 调度顺序、边界条件、25 轮复算、独立工具核验及负载检查 |
 | `lab.cpp` | 运行同核竞争、CPU 亲和性和 nice 对照的实验负载 |
 | `hello.cpp`、`delay.cpp` | 起步练习，`delay.cpp` 保留为过程稿 |
 | `fixtures/` | 可公开复现的教学数据 |
@@ -202,7 +202,7 @@ trace-cmd dump -i runs/cross-trace/trace.dat --clock
 ./build/study-summary trace 106.348874589 106.348891491 15722
 ```
 
-本样本 `trace-cmd` 的延迟比 SchedLens 多 1,180 ns（1.180 µs）。这是同一样本的读数差，差值来源和两套工具在整轮的差值分布需要更多证据。
+本样本 `trace-cmd` 的延迟比 SchedLens 多 1,180 ns（1.180 µs）。使用 [cross-check.cpp](cross-check.cpp) 核对整轮后，192 组均唯一对齐，绝对差 P95 为 3,969 ns。[逐对核验方法](experiments/README.md#独立工具交叉核验)
 
 ## 6C 开关采集的吞吐对照
 
@@ -235,16 +235,18 @@ bash run-one.sh baseline runs/overhead-01/on-03 &&
 在 Ubuntu 仓库根目录打开终端。需要 g++、Make、Bash 和常用命令行工具。以下模式可以离线使用，无需 sudo、内核探针或额外的前端构建工具。
 
 ```bash
-make test-classroom && ./build/schedlens-web
+make test-evidence && ./build/schedlens-web
 ```
 
 在浏览器打开 [本机观测台](http://127.0.0.1:8765/)。首次编译后，终端会显示算法测试和回放测试结果。保持终端开启。
 
-1. 在「调度观测」运行教学样例，核对 300 µs。点「同核 nice 19」回放，再点「回看最长等待」。用上一步、下一步看唤醒与切入之间发生了什么。[查看回放截图](docs/screenshots/observation.png)
+1. 在「调度观测」运行教学样例，核对 300 µs。实测存档可选第 1 至 5 轮，每轮五个条件。点「同核 nice 19」回放，再点「回看最长等待」。用上一步、下一步看唤醒与切入之间发生了什么。[查看回放截图](docs/screenshots/observation.png)
 2. 在「对照分析」分别选 P95、P99，对比同核竞争和基线。实测存档读取 [25 轮数据](experiments/repetitions/trials.csv)，每个条件单独取五轮分位数的中位数。切换到本页实测时只比较页面收到的每组最新一轮，刷新后不保留历史列表。
 3. 在「算法实验室」修改 A、B、C 的到达时间、时长或优先级，点「按新参数计算」。点时间格或播放，核对运行任务、就绪队列和等待时间。页面底部可展开服务实际使用的 C++ 源码。修改代码后需要重新编译并重启服务。
 
-![五种条件下的 P99 对比及读图练习](docs/screenshots/comparison.png)
+4. 在「课堂练习」完成四项判断，再下载 Markdown 学习记录。把你实际检查的原始行号填入笔记，带着证据讨论答案。
+
+![调度延迟的实测对照](docs/screenshots/comparison.png)
 
 ### 在自己的 Linux 环境采集
 
@@ -259,6 +261,8 @@ sudo -v
 在 Windows 浏览器打开 [本机观测页面](http://127.0.0.1:8765/)。选择条件后点「开始真实观测」，页面会更新最近事件，结束后显示有效配对数、P50、P95 和丢失数，并提供 HTML 报告。每轮文件写入独立的 `runs/web-…/result`。点「运行教学样例」可先核对 300 µs 的已知结果。
 
 服务只监听本机回环地址。真实采集需要在启动服务的同一个 Ubuntu 终端完成 `sudo -v`，服务本身使用普通用户启动。如果授权过期，按 `Ctrl+C` 停止服务，再执行上面的后两行。教学样例可以直接运行。如果 8765 被占用，可改用 `./build/schedlens-web 8766`，浏览器地址也换成 8766。
+
+**主动迁移专项**　选择「专项 · 主动跨核迁移」可让线程交替更改绑核。查看负载改绑、内核迁移事件与切入 CPU 三类证据。该专项单独运行，保留原有的五条件对照。新版实时实验还记录各线程的 CPU 用时。旧存档未采集该项。
 
 ## 提交方式
 
