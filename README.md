@@ -7,10 +7,15 @@
 本作品围绕操作系统课程的线程调度，提供真实内核事件观测、延迟复算、受控对照实验和本机网页展示。 [华北区域赛官方页面](https://course.educg.net/pages/contest/contest.jsp?contestCID=0&contestID=0lrg4Bx0dd0&my=false)
 
 - [设计实现报告](docs/design-report.md)
+- [打开网页与课堂演示](#网页观测)
 - [教学实验指导](docs/lab-guide.md)
 - [实验证据与复核方法](experiments/README.md)
 
 SchedLens 在 Linux 上采集调度事件，计算线程从被唤醒到开始使用 CPU 的等待时间。项目使用 eBPF C 和 C++17。当前开发环境为 Ubuntu 24.04 / WSL2。
+
+**课堂演示**　同一个紧急任务 B，在抢占式调度下到达即运行，非抢占时需要多等 4 格。下图采用单 CPU 教学模型。真实 Linux 线程的唤醒延迟可以在观测台中另外采集、复算和比较。
+
+![抢占式优先级的时间线、就绪队列及等待时间](docs/screenshots/priority.png)
 
 ## 实验进度
 
@@ -40,6 +45,10 @@ Git 中的首个快照收录了 2B.2 到 3A.3 的原型演进，后续实验有�
 | `analyze.cpp` | 按实验窗口分析原始事件，生成样本 CSV、统计 JSON 和 HTML 报告 |
 | `run-one.sh` | 协调负载、收集器和分析器，运行一次实验，可用开关采集模式 |
 | `study.sh`、`study-summary.cpp` | 组织多轮试验，核对采集质量并汇总对照结果 |
+| [scheduler.hpp](scheduler.hpp) | 单 CPU 模拟器，支持先来先服务、时间片轮转和两种优先级算法 |
+| [web-server.cpp](web-server.cpp) | 本机 HTTP 服务、实测回放、实验启动与调度计算接口 |
+| [web/](web/) | index.html 页面结构，style.css 布局，app.js 观测与证据，lesson.js 对照与教学交互 |
+| [tests/](tests/) | 调度顺序、边界条件和两轮真实记录的回归测试 |
 | `lab.cpp` | 运行同核竞争、CPU 亲和性和 nice 对照的实验负载 |
 | `hello.cpp`、`delay.cpp` | 起步练习，`delay.cpp` 保留为过程稿 |
 | `fixtures/` | 可公开复现的教学数据 |
@@ -221,7 +230,25 @@ bash run-one.sh baseline runs/overhead-01/on-03 &&
 
 ## 网页观测
 
-在 Ubuntu 的「我的 SchedLens」目录运行：
+### 先用存档和模拟器上课
+
+在 Ubuntu 仓库根目录打开终端。需要 g++、Make、Bash 和常用命令行工具。以下模式可以离线使用，无需 sudo、内核探针或额外的前端构建工具。
+
+```bash
+make test-classroom && ./build/schedlens-web
+```
+
+在浏览器打开 [本机观测台](http://127.0.0.1:8765/)。首次编译后，终端会显示算法测试和回放测试结果。保持终端开启。
+
+1. 在「调度观测」运行教学样例，核对 300 µs。点「同核 nice 19」回放，再点「回看最长等待」。用上一步、下一步看唤醒与切入之间发生了什么。[查看回放截图](docs/screenshots/observation.png)
+2. 在「对照分析」分别选 P95、P99，对比同核竞争和基线。实测存档读取 [25 轮数据](experiments/repetitions/trials.csv)，每个条件单独取五轮分位数的中位数。切换到本页实测时只比较页面收到的每组最新一轮，刷新后不保留历史列表。
+3. 在「算法实验室」修改 A、B、C 的到达时间、时长或优先级，点「按新参数计算」。点时间格或播放，核对运行任务、就绪队列和等待时间。页面底部可展开服务实际使用的 C++ 源码。修改代码后需要重新编译并重启服务。
+
+![五种条件下的 P99 对比及读图练习](docs/screenshots/comparison.png)
+
+### 在自己的 Linux 环境采集
+
+先用 Ctrl+C 停止上面的服务。在同一 Ubuntu 终端依次运行以下命令。
 
 ```bash
 make web

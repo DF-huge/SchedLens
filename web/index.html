@@ -3,53 +3,92 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f3f3ef">
+  <meta name="theme-color" content="#151412">
   <title>SchedLens 调度观测台</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/lesson.js" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="frame top-inner">
-      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>SchedLens</div>
-      <span class="connection" id="connection" data-tone="idle">正在连接</span>
+      <div class="brand">
+        <svg viewBox="0 0 34 30" width="34" height="30" fill="none" aria-hidden="true">
+          <path stroke="currentColor" stroke-width="5" d="M2 5h10m3 0h16M2 15h18m3 0h9M3 25h5m3 0h12"/>
+        </svg>SchedLens
+      </div>
+      <h1>Linux 调度观测台</h1>
+      <nav aria-label="学习模块">
+        <button data-page="observe" aria-pressed="true">调度观测</button>
+        <button data-page="compare" aria-pressed="false">对照分析</button>
+        <button data-page="lab" aria-pressed="false">算法实验室</button>
+      </nav>
+      <span id="connection" data-tone="idle">正在连接</span>
     </div>
   </header>
-
-  <main class="frame">
-    <div class="page-title">
-      <div>
-        <h1>从唤醒到运行</h1>
-        <p>观测 Linux 线程获得 CPU 前的每一次等待。</p>
-      </div>
-      <span class="run-state" id="run-state" data-tone="idle" data-phase="idle" role="status">待运行</span>
-    </div>
-
+  <main id="observe" class="frame">
     <section class="setup" aria-label="实验控制">
-      <div class="setup-input">
-        <label for="condition">实验条件</label>
-        <div class="select-wrap">
-          <select id="condition">
-            <option value="baseline">基线 · 无额外竞争</option>
-            <option value="load">同核竞争</option>
-            <option value="wide">扩大 CPU 亲和性</option>
-            <option value="nice10">同核竞争 · nice 10</option>
-            <option value="nice19">同核竞争 · nice 19</option>
-          </select>
-        </div>
+      <label for="condition" class="mode-label">下一轮想改变什么？</label>
+      <div class="mobile-select"><select aria-label="真实观测条件" id="condition">
+            <option value="baseline">基线 · 单独运行</option>
+            <option value="load">同核 · 增加两个对手</option>
+            <option value="wide">放宽绑核 · 可选两核</option>
+            <option value="nice10">降低权重 · nice 10</option>
+            <option value="nice19">最低权重 · nice 19</option>
+          </select></div>
+      <div id="mode-list" role="group" aria-label="选择下一轮实验条件"></div>
+      <div class="plan">
+        <div id="cpu-plan"></div>
+        <p id="case-hint"></p>
+        <p id="question"></p>
       </div>
-      <p class="case-hint" id="case-hint">目标线程绑在一颗 CPU，运行约 4 秒。</p>
       <div class="setup-actions">
-        <button class="secondary" id="fixture" type="button" disabled>运行教学样例</button>
-        <button class="primary" id="start" type="button" disabled><span class="play" aria-hidden="true"></span>开始真实观测</button>
+        <button class="primary" id="start" type="button" disabled>
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path fill="currentColor" d="M2 1L13 7 2 13Z"/></svg>开始真实观测
+        </button>
+        <button id="fixture" type="button" disabled>
+          <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 2h6M7 2v5l-4 7q-.6 2 1 2h10q1.6 0 1-2l-4-7V2M5 11h8"/></svg>运行教学样例
+        </button>
       </div>
+      <div class="local-help"><b>如何开始</b><p>初次使用可先跑教学样例。真实观测前，在同一个 Ubuntu 终端执行 <code>sudo -v</code> 再启动服务。</p></div>
     </section>
+    <div class="workspace">
+      <div class="replays">
+        <span>免授权回放 <small>用实测记录重算</small></span>
+        <button data-replay="baseline" disabled>基线</button><button data-replay="nice19" disabled>同核 nice 19</button>
+      </div>
+      <div class="view-title"><h2>唤醒到切入延迟</h2>
+        <span id="run-state" data-tone="idle" data-phase="idle" role="status">待运行</span>
+      </div>
+    <dl class="metrics" aria-label="整轮统计">
+      <div><dt id="sample-label">有效配对</dt><dd id="samples">—</dd></div>
+      <div><dt title="约一半的样本延迟不超过这个值">P50 · 中位延迟</dt><dd><span id="p50">—</span> <small>µs</small></dd></div>
+      <div class="metric-accent"><dt title="至少 95% 的样本延迟不超过这个值">P95 · 尾部延迟</dt><dd><span id="p95">—</span> <small>µs</small></dd></div>
+      <div><dt title="至少 99% 的样本延迟不超过这个值">P99 · 长尾延迟</dt><dd><span id="p99">—</span> <small>µs</small></dd></div>
+      <div><dt>采集丢失</dt><dd id="drops">—</dd></div>
+    </dl>
 
     <div id="error-block" class="error" hidden>
       <p id="error-title" role="alert"></p>
       <pre id="error-detail" hidden></pre>
     </div>
 
+    <section class="reading" aria-label="如何读结果">
+      <h2 id="read-title">线程醒了，要等多久才能用上 CPU？</h2>
+      <p id="read-result">每次从唤醒到切入，算一组样本。P50、P95、P99 是同一批等待时间排好序后，分别在 50%、95%、99% 位置的值。1 毫秒等于 1,000 微秒。</p>
+      <p id="read-quality"></p>
+      <details id="why"><summary>查看调度机制与代码路径</summary>
+        <p id="read-evidence"></p><p id="read-why"></p>
+        <ol class="pathway">
+          <li><strong>唤醒</strong><code>on_wakeup</code>按线程号记下首次唤醒时间。</li>
+          <li><strong>切入</strong><code>on_switch</code>用即将运行的线程号查找起点，配对后清除。</li>
+          <li><strong>传递</strong><code>emit → on_event</code>内核写入环形缓冲区，收集器逐行保存。</li>
+          <li><strong>复算</strong><code>analyze</code>按同一线程号重新配对，核对内核结果。</li>
+        </ol>
+        <p>这里展示源码的处理顺序。样例和回放从文件复算开始，不会触发实时采集。</p>
+      </details>
+    </section>
     <div class="trace-layout">
       <section class="trace" aria-labelledby="trace-heading">
         <header class="trace-heading">
@@ -74,9 +113,10 @@
 
         <div id="timeline-data" class="timeline-data" hidden>
           <div class="timeline-caption">
-            <p>每行以该次唤醒为 0，横线长度表示等待时长</p>
+            <p id="trace-caption">每行从唤醒时刻起算，横线长度表示等待时长。</p>
             <span id="trace-count"></span>
           </div>
+          <div id="journey" hidden></div>
           <div id="timeline-list" class="timeline-list" role="group" aria-label="选择一条配对查看证据"></div>
           <div id="timeline-axis" class="timeline-axis" aria-hidden="true"></div>
         </div>
@@ -88,14 +128,14 @@
         <div class="evidence-inner">
           <h2 id="evidence-heading">样本证据</h2>
           <div id="evidence-empty" class="evidence-empty">
-            <p>这一个等待时间怎么算？</p>
+            <p>如何计算一次等待？</p>
             <div class="formula"><span>切入时间</span><b>−</b><span>唤醒时间</span></div>
-            <p>从时间线选一条配对，就能核对两个原始时间点。</p>
+            <p>选择时间线上的样本，核对唤醒和切入的时间戳。两者相减得到纳秒数，除以 1,000 就是微秒数。</p>
           </div>
 
           <div id="evidence-data" hidden>
             <p id="pair-identity" class="pair-identity"></p>
-            <div class="sample-total"><strong id="pair-delay">—</strong><span>µs 等待</span></div>
+            <div class="sample-total"><strong id="pair-delay">—</strong> <span>µs 等待</span></div>
             <dl class="endpoints">
               <div><dt><i class="wake-point" aria-hidden="true"></i>唤醒时间</dt><dd><span id="pair-wake"></span> <span>ns</span></dd></div>
               <div><dt><i class="run-point" aria-hidden="true"></i>切入时间</dt><dd><span id="pair-switch"></span> <span>ns</span></dd></div>
@@ -110,13 +150,6 @@
         </div>
       </section>
     </div>
-
-    <dl class="metrics" aria-label="整轮统计">
-      <div><dt id="sample-label">有效配对</dt><dd id="samples">—</dd></div>
-      <div><dt title="约一半的样本延迟不超过这个值">P50 · 中位延迟</dt><dd><span id="p50">—</span> <small>µs</small></dd></div>
-      <div class="metric-accent"><dt title="至少 95% 的样本延迟不超过这个值">P95 · 尾部延迟</dt><dd><span id="p95">—</span> <small>µs</small></dd></div>
-      <div><dt>采集丢失</dt><dd id="drops">—</dd></div>
-    </dl>
 
     <div class="details-layout">
       <section class="details-panel" aria-labelledby="latency-heading">
@@ -141,24 +174,78 @@
           <h2 id="events-heading">最近事件</h2>
           <p class="hint" id="event-count">等待采集</p>
         </div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="最近调度事件表">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">事件</th>
-                <th scope="col">TID</th>
-                <th scope="col">CPU</th>
-                <th scope="col">时间（ns）</th>
-                <th scope="col">等待（µs）</th>
-              </tr>
-            </thead>
-            <tbody id="event-rows">
-              <tr class="placeholder"><td colspan="5">目标线程的唤醒、切入和配对记录会出现在这里。</td></tr>
-            </tbody>
-          </table>
+        <div class="event-tools">
+          <button id="focus-longest" hidden>回看最长等待</button>
+          <select id="event-filter" aria-label="事件筛选">
+            <option value="all">全部类型</option><option value="wake">唤醒</option>
+            <option value="switch">切换</option><option value="sample">配对</option>
+            <option value="migrate">迁移</option><option value="exit">退出</option>
+          </select>
+          <button id="earlier">上一步</button><button id="later">下一步</button>
+          <button id="latest">跟随最新</button>
+        </div>
+        <p id="event-story" hidden></p>
+        <p class="hint" id="event-note"></p>
+        <ol id="event-rows" aria-label="按记录顺序排列的事件"></ol>
+      </section>
+    </div>
+    </div>
+  </main>
+  <section class="page frame" id="compare" hidden aria-label="对照分析">
+    <div class="chapter"><small>性能分析 / 01</small><h2>谁等得更久？</h2>
+      <p>先看一组典型等待，再看最慢的那一小部分。点击任意一行，查看这组改了什么。</p></div>
+    <div class="toolbar">
+      <select id="dataset" aria-label="数据来源"><option value="saved">实测存档 · 每组五轮</option><option value="mine">本页实测 · 每组最近一轮</option></select>
+      <div class="choices"><button data-metric="p50">P50 典型</button><button data-metric="p95">P95 尾部</button><button data-metric="p99" aria-pressed="true">P99 长尾</button></div>
+    </div>
+    <div class="analysis-grid">
+      <section class="sheet"><h2 id="bar-title">等待时间 · µs</h2>
+        <div id="comparison"></div><p id="compare-source"></p>
+        <details><summary>查看各轮数字和采集质量</summary>
+          <p>各分位数单位为 µs。匹配数表示内核和离线计算得到相同结果的配对数。</p>
+          <div class="wide-table"><table><thead><tr><th>轮次</th><th>样本数</th><th>P50</th><th>P95</th><th>P99</th><th>丢失</th><th>匹配</th></tr></thead><tbody id="trial-rows"></tbody></table></div>
+        </details>
+      </section>
+      <section class="sheet commentary"><small>读图练习</small><h2 id="contrast"></h2><p id="change"></p>
+        <strong id="difference"></strong><p id="interpret"></p><p id="caution"></p>
+        <button data-open="observe">回到观测台做实验 →</button>
+      </section>
+    </div>
+    <p class="footnote">P50 看中间位置，P95 看较慢的一端，P99 更容易显示极少数长等待。每轮先排序，再取向上取整的排名。以 198 个样本为例，P99 取第 197 个。</p>
+  </section>
+  <section class="page frame" id="lab" hidden aria-label="算法实验室">
+    <div class="chapter"><small>单 CPU 教学模拟 / 02</small><h2>紧急任务到了，谁先运行？</h2>
+      <p>每格代表一个时间单位。三个任务共用一颗 CPU，忽略切换开销。这里的优先级从 1 到 9，数字越小越优先，与 Linux 普通线程的 nice 权重分开学习。</p></div>
+    <div class="toolbar"><select id="preset" aria-label="教学案例">
+      <option value="urgent">案例一 · 紧急任务插队</option><option value="convoy">案例二 · 长任务挡住短任务</option>
+      <option value="ties">案例三 · 同级与空闲</option><option value="starve">案例四 · 低优先级等待</option>
+    </select><div id="algorithms" class="choices">
+      <button data-alg="fcfs">先来先服务</button><button data-alg="rr">时间片轮转</button>
+      <button data-alg="priority">非抢占优先级</button><button data-alg="preempt" aria-pressed="true">抢占优先级</button>
+    </div></div>
+    <div class="lab-grid">
+      <section class="sheet"><h2>任务设置</h2><p>到达时间从 0 开始。运行时长指完成任务一共需要多少格。</p>
+        <div id="task-inputs"></div>
+        <label id="quantum-label" hidden>轮转时间片（格） <input id="quantum" type="number" min="1" max="6" required value="2"></label>
+        <button id="recalc">按新参数计算</button>
+        <p id="lab-error" role="alert"></p><p id="challenge"></p>
+      </section>
+      <section class="sheet"><h2 id="rule-title"></h2><p id="rule"></p>
+        <div id="playback" hidden>
+          <div id="ticks" aria-label="点击时间格跳转"></div>
+          <div class="toolbar"><div class="choices"><button id="back">上一步</button><button id="play">播放</button><button id="forward">下一步</button><button id="reset">复位</button></div><span id="clock"></span></div>
+          <div class="processor"><div><small>当前 CPU</small><strong id="running"></strong></div>
+            <div><small>就绪队列 · 左侧先选</small><strong id="queue"></strong></div></div>
+          <p id="reason"></p><p id="remain"></p>
+          <h2 id="average"></h2><div id="final-metrics"></div>
+          <p id="tradeoff"></p>
+          <p>响应 = 首次运行 − 到达。周转 = 完成 − 到达。等待 = 周转 − 运行时长。改用另一种算法，观察 B 首次获得 CPU 的时间。</p>
         </div>
       </section>
     </div>
-  </main>
+    <details id="source-view" class="sheet"><summary>展开实际运行的 C++ 源码 · scheduler.hpp</summary>
+      <p>先看 Task 的三个变量，再看 simulate 的循环。ready 是排队的任务，running 是正在执行的编号，left 保存每个任务还需要几格。</p><pre id="source-code"></pre>
+    </details>
+  </section>
 </body>
 </html>

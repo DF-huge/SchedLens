@@ -62,8 +62,7 @@ std::optional<Nanoseconds> nearest_rank(std::vector<Nanoseconds> values, int per
     if (values.empty() || percent < 1 || percent > 100)
         return std::nullopt;
     std::sort(values.begin(), values.end());
-    const auto rank = static_cast<std::size_t>(
-        std::ceil((percent / 100.0) * values.size()));
+    const auto rank = (percent * values.size() + 99) / 100;
     return values[rank - 1];
 }
 
@@ -128,12 +127,19 @@ void html_start(std::ostream &out, const std::string &title)
 {
     out << "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\">"
         << "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        << "<title>" << escaped_html(title) << "</title><style>"
-        << "body{max-width:64rem;margin:2rem auto;padding:0 1rem;color:#14253b;font:16px/1.5 system-ui}"
-        << "table{width:100%;border-collapse:collapse;margin-bottom:1.5rem}"
-        << "th,td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid #c5d0dc}"
-        << "th{background:#eff5fb}progress{width:min(100%,16rem);accent-color:#17619f}"
-        << "code{overflow-wrap:anywhere}</style><body><h1>" << escaped_html(title) << "</h1>\n";
+        << "<title>" << escaped_html(title) << R"CSS(</title><style>
+body{margin:0 auto;padding:2rem 5vw;max-width:62rem;background:#faf8f2;color:#24211d;
+     font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+h1{border-top:5px solid #b43120;padding-top:1rem;font-size:1.8rem;line-height:1.35}
+h2{margin:2rem 0 .7rem;font-size:1.2rem}
+table{width:100%;border-collapse:collapse;margin-bottom:1.5rem;border-block:1px solid #37332c}
+th,td{text-align:left;padding:.5rem .65rem;border-bottom:1px solid #dad5c9;overflow-wrap:anywhere}
+th{background:#ede8de;font-weight:600}tr:last-child td{border:0}
+progress{width:min(100%,18rem);accent-color:#b43120}
+code{color:#992c21;overflow-wrap:anywhere}
+@media(max-width:650px){table{display:block;overflow:auto}th,td{white-space:nowrap;font-size:.84rem}}
+@media print{body{background:white;padding:0}h2{break-after:avoid}tr{break-inside:avoid}}
+</style><body><h1>)CSS" << escaped_html(title) << "</h1>\n";
 }
 
 void html_row(std::ostream &out, const std::vector<std::string> &cells, const std::string &tag = "td")
@@ -165,6 +171,56 @@ struct ReportSample {
     int cpu;
 };
 
+// Revisit only the longest pair. Count switches on the destination CPU,
+// without assuming the target spent its entire wait on that CPU.
+Json explain_wait(const fs::path& input, const ReportSample& sample)
+{
+    Json answer = {{"wake_line", sample.wake_line}, {"run_line", sample.run_line},
+                   {"cpu", sample.cpu}, {"tid", sample.tid}, {"prev", nullptr},
+                   {"wake_ns", std::to_string(sample.wake_ns)}, {"run_ns", std::to_string(sample.run_ns)}};
+    std::set<int> others;
+    std::size_t changes = 0, idx = 0;
+    auto& events = answer["events"] = Json::array();
+    std::ifstream source(input);
+    for (std::string line; std::getline(source, line);) {
+        ++idx;
+        auto row = Json::parse(line);
+        if (idx == sample.run_line && row.contains("prev")) answer["prev"] = row["prev"];
+        const bool endpoint = idx == sample.wake_line || idx == sample.run_line;
+        if (endpoint || row.at("type") == "switch" || row.at("type") == "migrate") {
+            const auto ns = row.at("ns").get<Nanoseconds>();
+            const bool relevant = row.at("type") == "switch" ?
+                sample.cpu >= 0 && row.value("cpu", -1) == sample.cpu :
+                row.at("type") == "migrate" && row.value("tid", -1) == sample.tid;
+            if (endpoint || (relevant && ns > sample.wake_ns && ns < sample.run_ns)) {
+                if (!endpoint && events.size() >= 128) answer["truncated"] = true;
+                else {
+                    row["timestamp_ns"] = std::to_string(ns);
+                    row["line"] = idx;
+                    events.push_back(row);
+                }
+            }
+        }
+        if (sample.cpu < 0 || row.at("type") != "switch" || row.value("cpu", -1) != sample.cpu)
+            continue;
+        const auto ns = row.at("ns").get<Nanoseconds>();
+        if (ns <= sample.wake_ns || ns >= sample.run_ns) continue;
+        ++changes;
+        int next = row.at("next").get<int>();
+        if (next > 0 && next != sample.tid) others.insert(next);
+    }
+    answer["switches"] = changes;
+    answer["other_tids"] = others;
+    const auto path = input.parent_path() / "config.json";
+    if (fs::exists(path)) {
+        std::ifstream file(path);
+        const auto cfg = Json::parse(file);
+        for (const auto key : {"case", "actual_nice", "competitor_count", "actual_target_cpus", "sleep_ms"})
+            if (cfg.contains(key)) answer[key] = cfg[key];
+    }
+    return answer;
+}
+
 void write_report(const fs::path &input, const fs::path &dir, const Json &summary,
                   const std::optional<ReportSample> &sample)
 {
@@ -182,7 +238,48 @@ void write_report(const fs::path &input, const fs::path &dir, const Json &summar
     html_row(html, {"P50", "P95", "P99"}, "th");
     html_row(html, {to_micros(summary.at("p50_ns")), to_micros(summary.at("p95_ns")),
                     to_micros(summary.at("p99_ns"))});
-    html << "</table><h2>单条样本的时间线</h2>\n";
+    html << "</table><h2>性能分析</h2>";
+    if (sample) {
+        const auto& a = summary.at("longest_wait");
+        const auto& check = summary.at("kernel_comparison");
+        const auto& stats = summary.at("capture_stats");
+        html << "<p>按等待时间从短到长排列，P95 取第 " << (95 * n + 99) / 100
+             << " 条。超过 1 毫秒的有 " << summary.at("histogram").back().at("count")
+             << " 条，共 " << n << " 条。最长等待为 " << to_micros(sample->delay_ns) << " µs。</p>";
+        if (a.contains("actual_nice") && a.contains("actual_target_cpus") && a.contains("competitor_count")) {
+            html << "<p>目标可用 CPU " << escaped_html(a.at("actual_target_cpus").dump())
+                 << "，实际 nice " << escaped_html(a.at("actual_nice").dump())
+                 << "，额外竞争线程 " << escaped_html(a.at("competitor_count").dump()) << " 条。</p>";
+            const auto mode = a.value("case", std::string{});
+            if (mode == "wide")
+                html << "<p>对比同核竞争组。放宽亲和性允许换核，请核对下方实际切入的 CPU 分布。</p>";
+            else if (mode == "nice19" || mode == "nice10")
+                html << "<p>与同核 nice 0 比较。目标 nice 增大时，在同组普通线程竞争下相对权重降低，可能更久才轮到它。重点比较 P99 和超过 1 毫秒的比例。</p>";
+            else
+                html << "<p>对比基线和同核竞争组。多个可运行线程共用一个逻辑 CPU 时需要轮流执行。比较 P50 与 P99，检查少数长等待是否被中位数掩盖。</p>";
+        }
+        if (sample->cpu >= 0) {
+            html << "<p>最长等待期间，最终切入的 CPU " << sample->cpu << " 上记录到 "
+                 << a.at("switches") << " 次中间切换，涉及 " << a.at("other_tids").size()
+                 << " 个切入的其他非空闲线程。";
+            if (a.at("prev").is_number_integer())
+                html << "目标切入前的任务编号为 " << a.at("prev") << "（0 表示空闲）。";
+            html << "一次切换只能说明当时谁在运行，不能据此认定整段等待的唯一原因。零次切换也可能是同一任务一直在执行。</p>";
+        }
+        if (stats.is_object() && stats.contains("drops")) {
+            html << "<p>采集丢失 " << escaped_html(stats.at("drops").dump()) << " 条。内核与离线匹配 "
+                 << check.at("matched") << " 组，仅内核 " << check.at("kernel_only")
+                 << " 组，仅离线 " << check.at("offline_only") << " 组。";
+            if (stats.at("drops") != 0 || check.at("kernel_only") != 0 || check.at("offline_only") != 0)
+                html << "存在丢失或配对差异，先复查采集质量再比较性能。";
+            html << "</p>";
+        } else html << "<p>没有采集质量记录，无法核验丢失数。单条样本仅用于复算。</p>";
+    }
+    html << "<h2>从事件到结果</h2><p>源码处理路径（不代表内核调用栈）</p>"
+         << "<p><code>on_wakeup</code> 按线程号保存首次唤醒时间 → <code>on_switch</code> 用 next 查找起点并删除 → "
+         << "<code>emit</code> 写入环形缓冲区 → <code>on_event</code> 输出 JSONL → "
+         << "<code>analyze</code> 独立配对 → <code>write_report</code> 生成报告。回放从 JSONL 开始。</p>"
+         << "<h2>单条样本的时间线</h2>\n";
 
     if (sample) {
         using Event = std::tuple<Nanoseconds, std::size_t, std::string, std::string>;
@@ -343,6 +440,7 @@ int analyze(const fs::path &input, const fs::path &out, bool report)
     std::map<int, std::size_t> samples_by_cpu;
     Json migrations = Json::array();
     std::optional<ReportSample> longest;
+    std::vector<ReportSample> ranked;
     // Each sample is identified by its TID, two timestamps and run CPU.
     using SampleKey = std::tuple<int, Nanoseconds, Nanoseconds, int>;
     std::multiset<SampleKey> offline_samples, kernel_samples;
@@ -404,8 +502,10 @@ int analyze(const fs::path &input, const fs::path &out, bool report)
                 const auto cpu = row.value("cpu", -1);
                 const auto delay = run - wake.ns;
                 latencies.push_back(delay);
-                if (report && (!longest || delay > longest->delay_ns))
-                    longest = ReportSample{tid, wake.line, line_no, wake.ns, run, delay, cpu};
+                if (report) {
+                    ranked.push_back({tid, wake.line, line_no, wake.ns, run, delay, cpu});
+                    if (!longest || delay > longest->delay_ns) longest = ranked.back();
+                }
                 if (cpu >= 0)
                     ++samples_by_cpu[cpu];
                 offline_samples.emplace(tid, wake.ns, run, cpu);
@@ -459,6 +559,24 @@ int analyze(const fs::path &input, const fs::path &out, bool report)
                                      {"kernel_only", kernel_count - matched},
                                      {"offline_only", offline_samples.size() - matched}};
 
+    if (longest) {
+        summary["longest_wait"] = explain_wait(input, *longest);
+        if (window.start) {
+            summary["window_start_ns"] = std::to_string(*window.start);
+            summary["window_end_ns"] = std::to_string(*window.end);
+        }
+        // Link each rank to an actual in-window pair. Break equal delays by input order.
+        std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
+            return a.delay_ns < b.delay_ns;
+        });
+        for (int percent : {50, 95, 99, 100}) {
+            const auto rank = (ranked.size() * percent + 99) / 100;
+            const auto& r = percent == 100 ? *longest : ranked.at(rank - 1);
+            summary["landmarks"].push_back({{"percent", percent}, {"rank", rank},
+                {"wake_line", r.wake_line}, {"run_line", r.run_line}, {"cpu", r.cpu}, {"tid", r.tid},
+                {"wake_ns", std::to_string(r.wake_ns)}, {"run_ns", std::to_string(r.run_ns)}});
+        }
+    }
     std::ofstream json(out / "summary.json");
     json << summary.dump(2) << '\n';
     json.close();

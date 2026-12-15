@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include <nlohmann/json.hpp>
+#include "scheduler.hpp"
 
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
@@ -34,8 +35,8 @@ using Json = nlohmann::json;
 namespace {
 
 volatile std::sig_atomic_t stopping = 0;
-constexpr std::array<std::string_view, 6> conditions = {
-    "baseline", "load", "wide", "nice10", "nice19", "fixture"
+constexpr std::array<std::string_view, 8> conditions = {
+    "baseline", "load", "wide", "nice10", "nice19", "fixture", "replay-baseline", "replay-nice19"
 };
 
 void stop_server(int)
@@ -192,6 +193,13 @@ struct Job {
     std::deque<Json> recent;
 
     fs::path output() const { return folder / "result"; }
+    std::size_t line_number = 0;
+    fs::path recording() const {
+        if (fixture()) return "fixtures/example.jsonl";
+        if (condition == "replay-baseline") return "experiments/r1-baseline/events.jsonl";
+        if (condition == "replay-nice19") return "experiments/r1-nice19/events.jsonl";
+        return {};
+    }
     bool fixture() const { return condition == "fixture"; }
 };
 
@@ -209,13 +217,14 @@ Job start_job(const std::string& condition)
     const int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0) throw std::runtime_error("Cannot open the experiment log.");
 
+    const auto recording = job.recording();
     job.pid = fork();
     if (job.pid == 0) {
         if (dup2(fd, STDOUT_FILENO) < 0 || dup2(fd, STDERR_FILENO) < 0) _exit(126);
         close(fd);
-        if (condition == "fixture") {
+        if (!recording.empty()) {
             execl("./build/schedlens-analyze", "schedlens-analyze", "report",
-                  "fixtures/example.jsonl", "--out", output.c_str(), nullptr);
+                  recording.c_str(), "--out", output.c_str(), nullptr);
         } else {
             execl("/bin/bash", "bash", "run-one.sh", condition.c_str(), output.c_str(), nullptr);
         }
@@ -229,7 +238,7 @@ Job start_job(const std::string& condition)
 void read_events(Job& job)
 {
     auto path = job.output() / "events.jsonl";
-    if (job.fixture()) path = "fixtures/example.jsonl";
+    if (!job.recording().empty()) path = job.recording();
     else if (!fs::exists(path)) path = job.output() / "events.partial";
 
     std::ifstream input(path, std::ios::binary);
@@ -239,6 +248,7 @@ void read_events(Job& job)
     while (std::getline(input, line)) {
         if (input.eof()) break; // The collector may still be writing this record.
         job.offset = input.tellg();
+        ++job.line_number;
         auto row = Json::parse(line, nullptr, false);
         if (!row.is_object()) continue;
 
@@ -251,10 +261,11 @@ void read_events(Job& job)
         ++job.event_count;
         if (type == "sample") ++job.sample_count;
 
-        if (type == "switch" && !job.target_tid.is_null() &&
+        if (!job.fixture() && type == "switch" && !job.target_tid.is_null() &&
             row.value("next", Json{}) != job.target_tid &&
             row.value("prev", Json{}) != job.target_tid)
             continue;
+        row["line"] = job.line_number;
         if (row.contains("ns")) row["timestamp_ns"] = row["ns"].dump();
         if (type == "sample" && row.contains("start_ns") && row.contains("ns")) {
             const auto start = row["start_ns"].get<std::uint64_t>();
@@ -312,10 +323,38 @@ Json job_status(std::optional<Job>& current)
     };
     if (job.state == "done") {
         result["summary"] = job.summary;
-        result["report"] = "/report/" + job.folder.filename().string();
+        result["report"] = "/report/" + job.folder.filename().string() + "/report.html";
     }
     if (job.state == "failed") result["error"] = job.error;
     return result;
+}
+
+Json run_lesson(const Json& body)
+{
+    const auto& jobs = body.at("tasks");
+    if (!jobs.is_array() || jobs.size() != 3) throw std::invalid_argument("需要 A、B、C 三个任务");
+    auto integer = [](const Json& value) {
+        if (!value.is_number_integer() || value < 0 || value > 12)
+            throw std::invalid_argument("参数应为范围内的整数");
+        return value.get<int>();
+    };
+    std::array<lesson::Task, 3> tasks{};
+    for (int i = 0; i < 3; ++i) {
+        const auto& row = jobs.at(i);
+        tasks[i] = {integer(row.at("arrival")), integer(row.at("burst")), integer(row.at("priority"))};
+    }
+    const auto result = lesson::simulate(tasks, body.at("mode").get<std::string>(), integer(body.at("quantum")));
+    Json frames = Json::array(), metrics = Json::array();
+    for (const auto& step : result.frames)
+        frames.push_back({{"running", step.running}, {"waiting", step.waiting},
+                          {"remaining", step.remaining}, {"reason", step.reason}});
+    for (int i = 0; i < 3; ++i) {
+        int turnaround = result.finish[i] - tasks[i].arrival;
+        metrics.push_back({{"response", result.first[i] - tasks[i].arrival},
+                           {"finish", result.finish[i]}, {"turnaround", turnaround},
+                           {"wait", turnaround - tasks[i].burst}});
+    }
+    return {{"frames", frames}, {"metrics", metrics}};
 }
 
 void handle(int client, const Request& request, int port, std::optional<Job>& current)
@@ -333,21 +372,35 @@ void handle(int client, const Request& request, int port, std::optional<Job>& cu
             send_file(client, "web/index.html", "text/html; charset=utf-8");
         else if (request.path == "/style.css")
             send_file(client, "web/style.css", "text/css; charset=utf-8");
+        else if (request.path == "/lesson.js")
+            send_file(client, "web/lesson.js", "text/javascript; charset=utf-8");
+        else if (request.path == "/scheduler.hpp")
+            send_file(client, "scheduler.hpp", "text/plain; charset=utf-8");
+        else if (request.path == "/trials.csv")
+            send_file(client, "experiments/repetitions/trials.csv", "text/plain; charset=utf-8");
         else if (request.path == "/app.js")
             send_file(client, "web/app.js", "text/javascript; charset=utf-8");
+        else if (request.path == "/icon.svg")
+            send_file(client, "web/icon.svg", "image/svg+xml");
         else if (request.path == "/api/status")
             reply_json(client, "200 OK", job_status(current));
-        else if (request.path.rfind("/report/web-", 0) == 0 && request.path.size() == 18 &&
-                 std::all_of(request.path.begin() + 12, request.path.end(),
+        else if (request.path.rfind("/report/web-", 0) == 0 && request.path.size() >= 18 &&
+                 std::all_of(request.path.begin() + 12, request.path.begin() + 18,
                              [](unsigned char c) { return std::isalnum(c); })) {
-            send_file(client, fs::path("runs") / request.path.substr(8) / "result/report.html",
-                      "text/html; charset=utf-8", report_policy);
+            const auto result = fs::path("runs") / request.path.substr(8, 10) / "result";
+            const auto file = request.path.substr(18);
+            if (file.empty() || file == "/report.html")
+                send_file(client, result / "report.html", "text/html; charset=utf-8", report_policy);
+            else if (file == "/samples.csv" || file == "/summary.json")
+                send_file(client, result / file.substr(1), file == "/samples.csv" ?
+                          "text/csv; charset=utf-8" : "application/json; charset=utf-8");
+            else reply_json(client, "404 Not Found", {{"error", "File not found."}});
         } else
             reply_json(client, "404 Not Found", {{"error", "Page not found."}});
         return;
     }
 
-    if (request.method != "POST" || request.path != "/api/runs") {
+    if (request.method != "POST" || (request.path != "/api/runs" && request.path != "/api/simulate")) {
         reply_json(client, "405 Method Not Allowed", {{"error", "Unsupported request."}});
         return;
     }
@@ -360,6 +413,16 @@ void handle(int client, const Request& request, int port, std::optional<Job>& cu
     }
 
     const auto body = Json::parse(request.body, nullptr, false);
+    if (request.path == "/api/simulate") {
+        try {
+            reply_json(client, "200 OK", run_lesson(body));
+        } catch (const Json::exception&) {
+            reply_json(client, "400 Bad Request", {{"error", "请填写三个任务的完整参数"}});
+        } catch (const std::invalid_argument& error) {
+            reply_json(client, "400 Bad Request", {{"error", error.what()}});
+        }
+        return;
+    }
     if (!body.is_object() || !body.contains("case") || !body["case"].is_string()) {
         reply_json(client, "400 Bad Request", {{"error", "Choose an experiment condition."}});
         return;
