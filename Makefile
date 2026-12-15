@@ -69,4 +69,6 @@ static-site: build/schedlens-analyze
 	$(NODE) web/offline/export.cjs
 
 test-static: static-site
+	$(NODE) tests/trace.cjs
 	$(NODE) tests/static-site.cjs
+	$(NODE) tests/studio.cjs

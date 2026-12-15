@@ -9,7 +9,7 @@ const site=path.resolve("build/static-site");
     p.on('request',r=>{if(!r.url().startsWith("file:"))errors.push(r.url())});
     p.setDefaultTimeout(3000);
     await p.context().setOffline(true);
-    await p.goto(pathToFileURL(site+"/index.html").href);
+    await p.goto(pathToFileURL(site+"/classic.html").href);
     const click=q=>p.locator(q).click(), txt=q=>p.locator(q).textContent();
     assert.equal(await txt("#samples"),"198");
 
@@ -34,7 +34,9 @@ const site=path.resolve("build/static-site");
     for(const mode of ["priority","rr","fcfs","preempt"]){
       await click("[data-alg="+mode+"]");assert.ok(await p.locator("#ticks button").count()>0)
     }
-    await click("#source-view summary");assert.match(await txt("#source-code"),/scheduler|namespace lesson/);
+    await click("#source-view summary");
+    await p.waitForFunction(()=>document.querySelector("#source-code").textContent.length>0);
+    assert.match(await txt("#source-code"),/scheduler|namespace lesson/);
     await click("[data-page=course]");
     for(const [i,key] of [1,0,2,1].entries())await click("input[name=q"+i+"][value='"+key+"']");
     await click("#grade");assert.match(await txt("#score"),/100 \/ 100/);
@@ -47,10 +49,10 @@ const site=path.resolve("build/static-site");
     assert.deepEqual(errors,[]);
     console.log('PASS offline: 4769, 25 runs + fixture, algorithms, score, export, mobile');
     await p.context().setOffline(false);
-    const host="http://127.0.0.1:8765";
+    const host=process.env.SCHEDLENS_URL||"http://127.0.0.1:8765";
     if(process.env.CHECK_CPP !== "1") return;
     const status=await p.request.get(host+"/api/status",{timeout:2000}).catch(()=>null);
-    assert.ok(status?.ok(),"Start the C++ dashboard on port 8765 for CHECK_CPP=1");
+    assert.ok(status?.ok(),"Start the C++ dashboard at the configured URL for CHECK_CPP=1");
     {
       for (let i=0;i<24;i++){
         const input={tasks:[0,1,2].map(j=>({arrival:(i*j+3)%11,burst:1+(i+j)%9,priority:1+(i+2*j)%5})),mode:["priority","rr","fcfs","preempt"][i%4],quantum:i%6+1};
