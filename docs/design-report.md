@@ -72,7 +72,7 @@ Tracepoint 是内核预留的观测位置。实验使用四种调度事件，另
 
 #### 2.2.2　调度事件数据结构设计
 
-[共享头文件](../event.h)定义两个 64 位时间字段和六个 32 位整数字段。ns 保存事件时刻，start_ns 用于配对起点。type 区分事件，cpu、tid、next、target 和 prev 的含义由类型决定。以唤醒为例，`row.tid = ctx->pid;` 把内核提供的被唤醒线程号复制到自己的记录里。切换记录则用 next 寻找等待结束的线程。
+[共享头文件](../include/event.h)定义两个 64 位时间字段和六个 32 位整数字段。ns 保存事件时刻，start_ns 用于配对起点。type 区分事件，cpu、tid、next、target 和 prev 的含义由类型决定。以唤醒为例，`row.tid = ctx->pid;` 把内核提供的被唤醒线程号复制到自己的记录里。切换记录则用 next 寻找等待结束的线程。
 
 #### 2.2.3　基于环形缓冲区的内核事件传输机制
 
@@ -86,7 +86,7 @@ Tracepoint 是内核预留的观测位置。实验使用四种调度事件，另
 
 同一线程在两个 PID 命名空间里可能有不同编号。第一轮基线的本地 TID 是 1006，调度事件中的 TID 是 1357。直接按 1006 筛选内核记录会错过目标。
 
-[收集器](../collector.cpp)读取目标的 /proc 路径下 ns/pid 的设备号和 inode，加载前写入只读参数。目标执行 getpid 时，resolve_tid 用 bpf_get_ns_current_pid_tgid 取得该命名空间下的线程编号。匹配本地 TID 后，取 bpf_get_current_pid_tgid 的低 32 位作为内核 TID。首行 ready 保留两者。[6]
+[收集器](../src/collector.cpp)读取目标的 /proc 路径下 ns/pid 的设备号和 inode，加载前写入只读参数。目标执行 getpid 时，resolve_tid 用 bpf_get_ns_current_pid_tgid 取得该命名空间下的线程编号。匹配本地 TID 后，取 bpf_get_current_pid_tgid 的低 32 位作为内核 TID。首行 ready 保留两者。[6]
 
 ```json
 {"type":"ready","source":"ebpf","local_tid":1006,"kernel_tid":1357,"tid":1357}
@@ -115,7 +115,7 @@ Tracepoint 是内核预留的观测位置。实验使用四种调度事件，另
 
 #### 2.4.2　基于 BPF 哈希表的调度事件配对算法
 
-[内核程序](../sched.bpf.c)以线程号为键，使用容量为 16,384 项的 pending 哈希表。BPF_NOEXIST 限制已有起点被覆盖。查到起点后先复制数值，再删除表项。删除失败则不重复生成样本。[3]
+[内核程序](../src/sched.bpf.c)以线程号为键，使用容量为 16,384 项的 pending 哈希表。BPF_NOEXIST 限制已有起点被覆盖。查到起点后先复制数值，再删除表项。删除失败则不重复生成样本。[3]
 
 ```text
 遇到 wake(tid, w)      若不存在待配对起点，保存 pending[tid] = w
@@ -162,7 +162,7 @@ CPU 号可能改变，线程编号贯穿同一次等待。人工样例中，1001
 
 #### 2.6.1　多线程受控负载生成机制
 
-[负载程序](../lab.cpp)让目标线程每次睡眠 20 ms 后完成一份固定计算，每份循环 10,000 次。竞争线程持续计算。每轮设定运行 4 秒，目标醒来晚会减少完成的工作单位。窗口末次唤醒可能参与统计但随后不再执行计算，样本数与工作单位数可以不同。
+[负载程序](../src/lab.cpp)让目标线程每次睡眠 20 ms 后完成一份固定计算，每份循环 10,000 次。竞争线程持续计算。每轮设定运行 4 秒，目标醒来晚会减少完成的工作单位。窗口末次唤醒可能参与统计但随后不再执行计算，样本数与工作单位数可以不同。
 
 #### 2.6.2　CPU 亲和性与调度权重控制
 
@@ -574,11 +574,11 @@ bash run-one.sh migrate "$root/move"
 bash study.sh "$root/study" 5
 ```
 
-离线环境可运行 `bash tests/check-workload.sh` 检验六种负载，无需加载内核程序。若输出目录已存在请保留原目录，重新生成父目录。完整交叉采集与开销命令见 [README](../README.md)。
+离线环境可运行 `bash tests/check-workload.sh` 检验六种负载，无需加载内核程序。若输出目录已存在请保留原目录，重新生成父目录。交叉采集与开销命令见[实验记录](experiment-log.md)。
 
 ### 附录 B　完整实验数据与统计结果
 
-表内 P50、P95、P99 均为 µs，末列为严格超过 1 ms 的样本数。五组各五轮均零丢失、内核匹配数等于 N。逐轮配置、原始事件和样本表见 experiments 下的同名目录。
+表内 P50、P95、P99 均为 µs，末列为严格超过 1 ms 的样本数。五组各五轮均零丢失、内核匹配数等于 N。逐轮配置、原始事件和样本表见 experiments/trials 下的同名目录。
 
 | 条件与轮次 | N | P50 | P95 | P99 | 超过 1 ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -615,19 +615,20 @@ bash study.sh "$root/study" 5
 | 核心文件或目录 | 用途及阅读入口 |
 | --- | --- |
 | [Makefile](../Makefile) | 编译、离线课堂、网页服务及测试目标 |
-| [event.h](../event.h) | 内核与收集器公用的事件布局 |
-| [sched.bpf.c](../sched.bpf.c) | resolve_tid、on_wakeup、on_switch、on_migrate 与 on_exit |
-| [collector.cpp](../collector.cpp) | libbpf 挂载、命名空间识别和事件接收 |
-| [lab.cpp](../lab.cpp) | 实验条件、竞争线程、睡眠、改绑和线程 CPU 计时 |
+| [include/event.h](../include/event.h) | 内核与收集器公用的事件布局 |
+| [src/sched.bpf.c](../src/sched.bpf.c) | resolve_tid、on_wakeup、on_switch、on_migrate 与 on_exit |
+| [src/collector.cpp](../src/collector.cpp) | libbpf 挂载、命名空间识别和事件接收 |
+| [src/lab.cpp](../src/lab.cpp) | 实验条件、竞争线程、睡眠、改绑和线程 CPU 计时 |
 | [run-one.sh](../run-one.sh) | 单轮握手、状态检查与报告生成 |
-| [analyze.cpp](../analyze.cpp) | 独立配对、分位数、质量诊断和单轮证据 |
+| [src/analyze.cpp](../src/analyze.cpp) | 独立配对、分位数、质量诊断和单轮证据 |
 | [study.sh](../study.sh) | 轮换次序并记录各轮命令状态 |
-| [study-summary.cpp](../study-summary.cpp) | 批次筛选、P95 汇总与开销对比 |
-| [cross-check.cpp](../cross-check.cpp) | trace-cmd 独立配对和跨工具唯一匹配 |
-| [scheduler.hpp](../scheduler.hpp) | 单 CPU 课堂模型和四种选择规则 |
-| [web-server.cpp](../web-server.cpp) | 本机 HTTP、回放、任务互斥和教学计算 |
+| [src/study-summary.cpp](../src/study-summary.cpp) | 批次筛选、P95 汇总与开销对比 |
+| [src/cross-check.cpp](../src/cross-check.cpp) | trace-cmd 独立配对和跨工具唯一匹配 |
+| [include/scheduler.hpp](../include/scheduler.hpp) | 单 CPU 课堂模型和四种选择规则 |
+| [src/web-server.cpp](../src/web-server.cpp) | 本机 HTTP、回放、任务互斥和教学计算 |
 | [web/](../web/) | 页面、样式、可视化、对照、课堂练习与导出 |
 | [tests/](../tests/) | 算法、存档复算、异常输入和负载检查 |
+| [examples/](../examples/) | 时间换算、唤醒时间读取、离线配对和周期线程示例 |
 | [fixtures/](../fixtures/) | 人工事件输入和边界样例 |
 | [experiments/](../experiments/) | 25 轮实测证据、跨工具对齐表与开销数据 |
 | [docs/](./) | 报告、课堂指导、图表与操作截图 |

@@ -7,7 +7,7 @@ analyze=./build/schedlens-analyze
 grep -q '"p95_ns": 300000,' "$root/fixture/summary.json"
 grep -q '"switches": 1,' "$root/fixture/summary.json"
 for mode in baseline nice19; do
-    src="experiments/r1-$mode"
+    src="experiments/trials/r1-$mode"
     out="$root/$mode"
     "$analyze" report "$src/events.jsonl" --out "$out"
     cmp "$src/samples.csv" "$out/samples.csv"

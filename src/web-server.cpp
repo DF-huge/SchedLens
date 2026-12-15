@@ -207,7 +207,7 @@ struct Job {
         if (condition.rfind("replay-", 0) == 0 && valid_case(condition)) {
             auto run = condition.substr(7);
             if (run.front() != 'r') run = "r1-" + run;
-            return fs::path("experiments") / run / "events.jsonl";
+            return fs::path("experiments/trials") / run / "events.jsonl";
         }
         return {};
     }
@@ -382,14 +382,14 @@ Json teaching_data() {
     for (const auto mode : conditions) {
         for (int round = 1; round <= 5; ++round) {
             const auto key = "r" + std::to_string(round) + "-" + std::string(mode);
-            const auto dir = fs::path("experiments") / key;
+            const auto dir = fs::path("experiments/trials") / key;
             data[key] = {{"raw",read_text(dir/"events.jsonl")},
                          {"csv",read_text(dir/"samples.csv")},
                          {"config",Json::parse(read_text(dir/"config.json"))}};
         }
     }
     data["fixture"] = {{"raw",read_text("fixtures/example.jsonl")},{"config",Json::object()}};
-    data["source"] = read_text("scheduler.hpp");
+    data["source"] = read_text("include/scheduler.hpp");
     return data;
 }
 
@@ -405,7 +405,7 @@ void handle(int client, const Request& request, int port, std::optional<Job>& cu
 
     if (request.method == "GET") {
         if (request.path == "/" || request.path == "/index.html")
-            send_file(client, "web/studio.html", "text/html; charset=utf-8",
+            send_file(client, "web/index.html", "text/html; charset=utf-8",
                       "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         else if (request.path == "/api/archive") {
             try {
@@ -422,21 +422,21 @@ void handle(int client, const Request& request, int port, std::optional<Job>& cu
                  request.path == "/analysis.js" || request.path == "/workshop.js")
             send_file(client,"web"+request.path,"text/javascript; charset=utf-8");
         else if (request.path == "/classic.html")
-            send_file(client, "web/index.html", "text/html; charset=utf-8");
+            send_file(client, "web/classic/index.html", "text/html; charset=utf-8");
         else if (request.path == "/style.css")
-            send_file(client, "web/style.css", "text/css; charset=utf-8");
+            send_file(client, "web/classic/style.css", "text/css; charset=utf-8");
         else if (request.path == "/course.js")
-            send_file(client, "web/course.js", "text/javascript; charset=utf-8");
+            send_file(client, "web/classic/course.js", "text/javascript; charset=utf-8");
         else if (request.path == "/audit.csv")
             send_file(client, "experiments/repetitions/audit.csv", "text/plain; charset=utf-8");
         else if (request.path == "/lesson.js")
-            send_file(client, "web/lesson.js", "text/javascript; charset=utf-8");
+            send_file(client, "web/classic/lesson.js", "text/javascript; charset=utf-8");
         else if (request.path == "/scheduler.hpp")
-            send_file(client, "scheduler.hpp", "text/plain; charset=utf-8");
+            send_file(client, "include/scheduler.hpp", "text/plain; charset=utf-8");
         else if (request.path == "/trials.csv")
             send_file(client, "experiments/repetitions/trials.csv", "text/plain; charset=utf-8");
         else if (request.path == "/app.js")
-            send_file(client, "web/app.js", "text/javascript; charset=utf-8");
+            send_file(client, "web/classic/app.js", "text/javascript; charset=utf-8");
         else if (request.path == "/icon.svg")
             send_file(client, "web/icon.svg", "image/svg+xml");
         else if (request.path == "/api/status")
@@ -565,7 +565,7 @@ int main(int argc, char* argv[])
         if (geteuid() == 0)
             throw std::runtime_error("Run the dashboard as your regular Ubuntu user.");
         const int port = argc == 2 ? parse_port(argv[1]) : 8765;
-        if (!fs::is_regular_file("web/index.html") || !fs::is_regular_file("run-one.sh") ||
+        if (!fs::is_regular_file("web/index.html") || !fs::is_regular_file("web/classic/index.html") || !fs::is_regular_file("run-one.sh") ||
             access("build/schedlens-analyze", X_OK) != 0)
             throw std::runtime_error("Run make web and start the dashboard from the project directory.");
         serve(port);

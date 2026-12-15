@@ -1,0 +1,160 @@
+# 调度对照实验与验证记录
+
+命令从仓库根目录执行。文中的 `runs/` 是当时的本地输出位置，公开复核请使用[实验存档](../experiments/README.md)。初轮结果另见[5A 观察记录](initial-observations.md)。
+
+## 4C 的 nice 对照实验
+
+三轮均在同一颗 CPU 上运行目标和两条竞争线程。目标睡眠周期为 20 ms，设定时长为 4 秒。竞争线程的实际 nice 均为 0，目标实际 nice 在 `load`、`nice10`、`nice19` 分别为 0、10、19。
+
+在 Ubuntu 的仓库目录构建三个程序。
+
+```bash
+mkdir -p build runs &&
+make build/schedlens &&
+g++ -std=c++17 -Wall -Wextra -Ivendor -pthread src/lab.cpp -o build/schedlens-lab &&
+g++ -std=c++17 -Wall -Wextra -Ivendor src/analyze.cpp -o build/schedlens-analyze
+```
+
+打开两个 Ubuntu 终端，两边都进入仓库目录。先在窗口 A 执行 `sudo -v`。在窗口 B 启动本轮负载，出现 `target_tid` 后保持等待。
+
+```bash
+condition=load
+run_dir="runs/check-nice-$condition"
+mkdir -- "$run_dir" &&
+./build/schedlens-lab --case "$condition" --seconds 4 --out "$run_dir"
+```
+
+在 A 使用相同的条件名，读取本轮配置里的 TID 并启动采集。A 打印 `attached` 后马上切回 B 按 Enter。
+
+```bash
+condition=load
+run_dir="runs/check-nice-$condition"
+target_tid=$(sed -nE 's/^[[:space:]]*"target_tid":[[:space:]]*([0-9]+),?[[:space:]]*$/\1/p' "$run_dir/config.json")
+[[ "$target_tid" =~ ^[1-9][0-9]*$ ]] &&
+sudo ./build/schedlens --tid "$target_tid" --seconds 10 \
+  > "$run_dir/events.partial" 2> >(tee "$run_dir/collector.log" >&2)
+collector_status=$?
+```
+
+两边都结束后，在同一个 A 窗口核对采集完成，再生成分析文件。将两个窗口的 `condition` 分别改为 `nice10` 和 `nice19`，依次重复上述流程。每轮使用新的目录。
+
+```bash
+[[ "$collector_status" == 0 ]] &&
+tail -n 1 "$run_dir/events.partial" | grep -F '"target_exited":true' &&
+grep '"window_end_ns"' "$run_dir/config.json" &&
+mv -- "$run_dir/events.partial" "$run_dir/events.jsonl" &&
+./build/schedlens-analyze stats "$run_dir/events.jsonl" --out "$run_dir"
+```
+
+从 `config.json` 核对目标与竞争线程的实际 nice 和 CPU。用 `samples.csv` 中的 `wake_line`、`switch_line` 找回 `events.jsonl` 的两条记录，切入时间减唤醒时间应等于 `delay_ns`。在 `summary.json` 比较有效样本数、P95 和丢失数。
+
+一次 Ubuntu 24.04 / WSL2 对照的验收摘要如下。每轮有效样本都与内核配对记录一致，丢失数为 0。
+
+| 条件 | 实际目标 nice | 有效样本 | P95（µs） |
+| --- | ---: | ---: | ---: |
+| `load` | 0 | 199 | 6.125 |
+| `nice10` | 10 | 192 | 3943.455 |
+| `nice19` | 19 | 160 | 11936.886 |
+
+### 4C.3 从样本表复核原始事件
+
+重新跑完 `nice19` 后，读取 CSV 第一条样本的 `wake_line` 和 `switch_line`，再按行号打印原始事件。如果运行时换了输出目录，先更新 `run_dir`。
+
+```bash
+run_dir=runs/check-nice-nice19
+IFS=, read -r tid wake_line switch_line wake_ns run_ns run_cpu delay_ns < <(sed -n '2p' "$run_dir/samples.csv") &&
+printf 'tid=%s wake_line=%s switch_line=%s delay_ns=%s\n' "$tid" "$wake_line" "$switch_line" "$delay_ns" &&
+sed -n "${wake_line}p;${switch_line}p" "$run_dir/events.jsonl"
+```
+
+验收时，原始唤醒记录的 `tid` 与切入记录的 `next` 应相同。用原始切入时间减原始唤醒时间，结果应和 CSV 的 `delay_ns` 一致。
+
+本次实测的第一条样本指向原始第 8、52 行，两条记录的内核 TID 均为 1057。切入时间 1,369,624,017,063 ns 减去唤醒时间 1,369,526,300,540 ns，得到 97,716,523 ns，与 CSV 一致。整轮 P95 则来自 160 条有效样本，见上表。
+
+## 6A 五种条件重复实验
+
+先在 Ubuntu 项目目录构建程序。小规模试跑通过后再执行完整批次。命令中的输出目录需要是新目录。
+
+```bash
+make &&
+g++ -std=c++17 -O2 -Wall -Wextra -Ivendor src/study-summary.cpp -o build/study-summary &&
+sudo -v &&
+bash study.sh runs/study-smoke-01 1 baseline
+```
+
+试跑的 `quality.tsv` 中，baseline 为 `include` 后，再运行正式批次。
+
+```bash
+sudo -v && bash study.sh runs/study-01
+cat runs/study-01/study-summary.csv
+```
+
+`status.tsv` 记录单轮命令是否成功，`quality.tsv` 记录是否纳入统计。通过条件包括配置窗口有效、样本数大于零、采集零丢失、内核配对与离线配对一致。`study-summary.csv` 汇总合格轮次，`comparison.html` 提供逐轮浏览。每轮目录保留配置、原始事件和报告。
+
+2026-12-06 在 Ubuntu 24.04 / WSL2 上的正式批次有 25 轮，每种条件 5 轮。每轮设定运行 4 秒，睡眠周期 20 ms。逐轮核对到 4,769 组配对，全部与内核记录一致，采集丢失总数为 0。
+
+| 条件 | 有效轮次 | 样本总数 | 各轮 P95 的中位值（µs） | 各轮 P95 范围（µs） |
+| --- | ---: | ---: | ---: | ---: |
+| baseline | 5 | 986 | 40.822 | 35.159–42.582 |
+| load | 5 | 995 | 4.661 | 4.513–5.067 |
+| wide | 5 | 995 | 13.583 | 13.329–14.522 |
+| nice10 | 5 | 969 | 3,935.186 | 3,931.965–3,952.569 |
+| nice19 | 5 | 824 | 4,550.098 | 3,994.983–5,582.370 |
+
+`baseline`、`load`、`nice10` 和 `nice19` 的目标线程绑在 CPU 0，`wide` 允许目标线程在 CPU 0、1 上运行。`baseline` 无竞争线程，其余条件有两条竞争线程。`load` 和 `wide` 的目标实际 nice 为 0。结果反映本次配置下的测量，`load` 的 P95 低于 `baseline` 的原因仍需用独立的运行证据核对。
+
+样本可从 CSV 追到原始事件。`runs/study-01/r1-baseline/samples.csv` 第一条样本指向原始第 23、24 行，两条记录对应 TID 1357，切入减去唤醒为 10,309 ns。
+
+## 6B 独立核对同一次唤醒和切入
+
+2026-12-07 在 Ubuntu 24.04 / WSL2 中，用 `trace-cmd 3.2.0` 和 SchedLens 同时观测一次 baseline。窗口 A 启动时长为 25 秒的录制，随后在窗口 B 立即运行 `bash run-one.sh baseline runs/cross-schedlens`。等待两边结束，再在 A 将录制转换成文本。以下目录名需尚未使用。
+
+```bash
+mkdir -p runs && mkdir -- runs/cross-trace &&
+sudo trace-cmd record -C mono -o "$PWD/runs/cross-trace/trace.dat" \
+    -e sched:sched_wakeup -e sched:sched_switch sleep 25
+```
+
+```bash
+sudo trace-cmd report -t -R -i runs/cross-trace/trace.dat > runs/cross-trace/trace.txt
+trace-cmd dump -i runs/cross-trace/trace.dat --clock
+```
+
+录制文件显示 `[mono]`。SchedLens 使用 `bpf_ktime_get_ns()` 记录纳秒。本轮有 192 组有效配对，采集丢失数为 0。以下取 `runs/cross-schedlens/samples.csv` 第 2 行，核对同一线程 TID 910 在 CPU 0 上的两个事件。
+
+| 工具与原始文件 | 唤醒行号与时间 | 切入行号与时间 | 切入减唤醒（ns） |
+| --- | --- | --- | ---: |
+| SchedLens `runs/cross-schedlens/events.jsonl` | 20，106,348,876,449 ns | 21，106,348,892,171 ns | 15,722 |
+| `trace-cmd` `runs/cross-trace/trace.txt` | 5603，106.348874589 s | 5604，106.348891491 s | 16,902 |
+
+先在同一份文件内用切入减去唤醒，统一换成纳秒后再比较。`trace-cmd` 的唤醒行含 `pid=910`，切入行含 `next_pid=910`，两行与 SchedLens 原始记录的 CPU、事件次序及时间位置吻合。使用 6A 编译出的工具可复算这一对。
+
+```bash
+./build/study-summary trace 106.348874589 106.348891491 15722
+```
+
+本样本 `trace-cmd` 的延迟比 SchedLens 多 1,180 ns（1.180 µs）。使用 [src/cross-check.cpp](../src/cross-check.cpp) 核对整轮后，192 组均唯一对齐，绝对差 P95 为 3,969 ns。[逐对核验方法](../experiments/README.md#独立工具交叉核验)
+
+## 6C 开关采集的吞吐对照
+
+2026-12-07 在 Ubuntu 24.04 / WSL2 中使用同一个 baseline。六轮的目标都绑定 CPU 0，实际 nice 为 0，设定运行 4 秒，睡眠周期 20 ms，竞争线程数为 0。先关后开、再开后关、最后关后开。使用下列命令复现时，选择尚未使用的输出目录。
+
+```bash
+sudo -v &&
+bash run-one.sh baseline runs/overhead-01/off-01 --without-collector &&
+bash run-one.sh baseline runs/overhead-01/on-01 &&
+bash run-one.sh baseline runs/overhead-01/on-02 &&
+bash run-one.sh baseline runs/overhead-01/off-02 --without-collector &&
+bash run-one.sh baseline runs/overhead-01/off-03 --without-collector &&
+bash run-one.sh baseline runs/overhead-01/on-03 &&
+./build/study-summary overhead runs/overhead-01
+```
+
+`overhead.csv` 记录各轮实测工作量、用时和纳入判定。`overhead-summary.csv` 汇总合格轮次的吞吐中位值与范围。吞吐等于 `work_units / wall_seconds`。例如 `off-03` 完成 197 个工作单位，实测 4.014935281 秒，吞吐约为 49.067 工作单位/秒。
+
+| 采集 | 有效轮次 | 吞吐中位值（工作单位/秒） | 吞吐范围（工作单位/秒） |
+| --- | ---: | ---: | ---: |
+| 关闭 | 3 | 49.067 | 48.366–49.160 |
+| 开启 | 3 | 49.076 | 47.671–49.150 |
+
+六轮全部纳入。三次开启采集共 588 组有效配对，均与内核记录一致，采集丢失总数为 0。开启组的吞吐中位值比关闭组高约 0.009 工作单位/秒（0.0185%）。两组范围重叠，本次三轮对照未观察到稳定的吞吐下降。

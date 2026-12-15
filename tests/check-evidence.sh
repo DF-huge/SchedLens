@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(mktemp -d build/evidence-XXXXXXXX)
 analyzer=./build/schedlens-analyze
 total=0
-for input in experiments/r[1-5]-*; do
+for input in experiments/trials/r[1-5]-*; do
     dir="$root/$(basename "$input")"
     "$analyzer" report "$input/events.jsonl" --out "$dir" > "$root/count"
     cmp "$input/samples.csv" "$dir/samples.csv"

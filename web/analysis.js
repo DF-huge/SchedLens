@@ -114,7 +114,7 @@ function buildReport(r){
  ["对照与可能原因",other?`以 ${other.key} 为参照，P99 变化 ${delta(other.rank(99).ns/1000,r.rank(99).ns/1000)} µs。${contrast(other,r)}`:"本次没有绑定配套对照。请用相同环境和时长单独改变一项配置后再比较。"],
  ["样本质量与一致性",st?`尝试 ${st.attempts}，收到 ${st.received}，丢失 ${st.drops}。内核与离线配对一致 ${r.matched} / ${r.samples.length}。${r.pass?"通过配对与计数检查":"需复核，请勿直接纳入汇总"}。<pre>${esc(JSON.stringify(st,null,2))}</pre>`:"教学样例没有内核计数。"],
  ["结论与范围",`本轮${tail.length?"出现毫秒级长等待，需要结合 P99 与最大值检查尾部":"没有超过 1 ms 的等待"}。单轮结果仅适用于当前环境。调度区间可能包含中断或虚拟机暂停，不能据此断定唯一原因。`],
- ["关联源码与数据",`<p>采集 sched.bpf.c → 保存 collector.cpp → 配对与统计 analyze.cpp → 回放 web/trace.js</p>${link("events.jsonl",r.raw)}${link("samples.csv",r.csv)}${link("config.json",JSON.stringify(c,null,2))}${link("trace.js",parseTrial.toString()+"\n"+traceOf.toString())}`]
+ ["关联源码与数据",`<p>采集 src/sched.bpf.c → 保存 src/collector.cpp → 配对与统计 src/analyze.cpp → 回放 web/trace.js</p>${link("events.jsonl",r.raw)}${link("samples.csv",r.csv)}${link("config.json",JSON.stringify(c,null,2))}${link("trace.js",parseTrial.toString()+"\n"+traceOf.toString())}`]
  ];
  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>body{max-width:820px;margin:auto;padding:4vw;font:17px/1.8 system-ui;color:#272539}h2{border-top:1px solid #ccc;padding-top:1em;font-size:21px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f5fb;padding:16px}a{display:inline-block}</style><h1>${esc(title)}</h1>${parts.map(([h,v],i)=>`<h2>${i+1}　${h}</h2>${v}`).join("")}`;
 }

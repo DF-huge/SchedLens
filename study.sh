@@ -19,7 +19,7 @@ if (( $# == 3 )); then
     esac
 fi
 if [[ ! -f run-one.sh || ! -x build/study-summary || ! -x build/schedlens-analyze ]]; then
-    printf 'Run from the project directory after saving the files, running make, and compiling study-summary.cpp.\n' >&2
+    printf 'Run from the project directory after saving the files, running make, and compiling src/study-summary.cpp.\n' >&2
     exit 1
 fi
 if ! sudo -n -v; then

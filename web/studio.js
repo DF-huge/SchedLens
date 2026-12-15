@@ -50,12 +50,12 @@ function route(){
 }
 const moduleInfo=[
  ["Linux 调度事件","线程状态变化 → 调度记录","sched_wakeup / sched_switch / sched_migrate_task","Linux · sched 切换与唤醒观测点"],
- ["eBPF 观测点","内核上下文 → 事件时间与 CPU","struct event · ctx->pid / next_pid","sched.bpf.c · on_wakeup / on_switch"],
- ["哈希表配对","唤醒起点 → 首次切入的配对","pending · 线程号 → 起点时间","sched.bpf.c · bpf_map_lookup_elem"],
- ["环形缓冲区","事件结构体 → 顺序传输的字节","BPF_MAP_TYPE_RINGBUF · events","sched.bpf.c · emit"],
- ["C++ 收集器","记录字节 → 按类型解读的字段","event.h · struct event","collector.cpp · ring_buffer__consume / on_event"],
- ["JSONL 原始记录","事件字段 → 每行一条可复查记录","type / ns / tid / next","collector.cpp · on_event"],
- ["离线分析器","唤醒和切换 → 等待时间分布","samples.csv / summary.json","analyze.cpp · nearest_rank"],
+ ["eBPF 观测点","内核上下文 → 事件时间与 CPU","struct event · ctx->pid / next_pid","src/sched.bpf.c · on_wakeup / on_switch"],
+ ["哈希表配对","唤醒起点 → 首次切入的配对","pending · 线程号 → 起点时间","src/sched.bpf.c · bpf_map_lookup_elem"],
+ ["环形缓冲区","事件结构体 → 顺序传输的字节","BPF_MAP_TYPE_RINGBUF · events","src/sched.bpf.c · emit"],
+ ["C++ 收集器","记录字节 → 按类型解读的字段","include/event.h · struct event","src/collector.cpp · ring_buffer__consume / on_event"],
+ ["JSONL 原始记录","事件字段 → 每行一条可复查记录","type / ns / tid / next","src/collector.cpp · on_event"],
+ ["离线分析器","唤醒和切换 → 等待时间分布","samples.csv / summary.json","src/analyze.cpp · nearest_rank"],
  ["可视化报告","配对与分位点 → 原始证据","时间线 / 表格 / HTML","web/trace.js · traceOf"]
 ];
 function scenario(){

@@ -6,7 +6,7 @@ const all={};let count=0;
 for(const line of read("experiments/repetitions/trials.csv").trim().split(/\r?\n/).slice(1)){
  const [key,mode,status,n,p50,p95,p99]=line.split(",");
  if(status!=="include")continue;
- const base="experiments/"+key+"/";
+ const base="experiments/trials/"+key+"/";
  const r=all[key]=parseTrial(key,{raw:read(base+"events.jsonl"),config:JSON.parse(read(base+"config.json")),csv:read(base+"samples.csv")});
  assert.equal(r.mode,mode);
  assert.ok(r.pass,key);

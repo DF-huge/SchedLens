@@ -14,7 +14,7 @@ make build/schedlens-analyze
 ./build/schedlens-analyze report fixtures/example.jsonl --out runs/lab-fixture
 ```
 
-打开 `runs/lab-fixture/report.html`。在原始文件第 2 行找到 TID 1001 的唤醒，在第 5 行找到 `next` 为 1001 的切入。两个时间相差 300,000 ns，即 300 µs。使用真实样本时，从 `samples.csv` 的 `wake_line` 和 `switch_line` 回到 `events.jsonl`，用同样的方法计算。 [已保存的样本](../experiments/r1-baseline/samples.csv)
+打开 `runs/lab-fixture/report.html`。在原始文件第 2 行找到 TID 1001 的唤醒，在第 5 行找到 `next` 为 1001 的切入。两个时间相差 300,000 ns，即 300 µs。使用真实样本时，从 `samples.csv` 的 `wake_line` 和 `switch_line` 回到 `events.jsonl`，用同样的方法计算。 [已保存的样本](../experiments/trials/r1-baseline/samples.csv)
 
 ## 实验二 · 同核竞争、亲和性与 nice
 
@@ -36,7 +36,7 @@ bash run-one.sh nice19 runs/lab-nice19
 | load 与 wide | 放宽目标线程的 CPU 亲和性 | 配置中的允许 CPU、统计里的实际切入 CPU |
 | load、nice10 与 nice19 | 目标线程实际 nice | 实际 nice、样本数、P95 与 P99 |
 
-每轮先检查 `summary.json` 的采集丢失和配对一致性，再比较延迟。要看结果是否稳定，可按 [README](../README.md#6a-五种条件重复实验) 做五轮重复，并记录各轮 P95 的范围。
+每轮先检查 `summary.json` 的采集丢失和配对一致性，再比较延迟。要看结果是否稳定，可按 [详细实验记录](experiment-log.md#6a-五种条件重复实验) 做五轮重复，并记录各轮 P95 的范围。
 
 ## 实验三 · 用网页讲解一条真实样本
 
@@ -45,7 +45,7 @@ bash run-one.sh nice19 runs/lab-nice19
 ### 如何复核一次长等待
 
 1. 进入「调度观测」选择第 1 轮，点击「同核 nice 19」。找到 164 组有效配对，其中 116 组等待超过 1 毫秒。在时间线上选「最长」。
-2. 读出线程 1448 的唤醒时间 3,379,201,944,826 ns 和切入时间 3,379,324,013,770 ns。相减再除以 1,000，得到 122,068.944 µs。打开[原始记录](../experiments/r1-nice19/events.jsonl)，核对第 148 和 216 行。
+2. 读出线程 1448 的唤醒时间 3,379,201,944,826 ns 和切入时间 3,379,324,013,770 ns。相减再除以 1,000，得到 122,068.944 µs。打开[原始记录](../experiments/trials/r1-nice19/events.jsonl)，核对第 148 和 216 行。
 3. 在回放控制栏点「下一个」或直接选事件行号。CPU 0 在此期间有 35 次中间切换，切入过 3 个其他非空闲线程。到目标线程切入才停止计时。目标的 nice 较大，竞争时相对份额较低。判断影响还要看同核 nice 0 组，不能把这 122 毫秒全部归给某个线程。
 4. 在 CPU 轨道上拖动一段区间放大。点击色块高亮同一个线程。按住 Shift 拖动平移，点击倍率复位。展开原始 JSON 核实当前事件，标记未知的区间不能推定运行线程。
 
@@ -70,7 +70,7 @@ bash run-one.sh nice19 runs/lab-nice19
 
 ### 从代码理解规则
 
-打开 [scheduler.hpp](../scheduler.hpp)，从 `simulate` 的循环读起。每次循环前进一格。`ready` 存排队的任务编号，`running` 表示当前任务，−1 表示空闲。读到 `tasks[best].priority < tasks[running].priority` 时，想一想 B 为什么可以打断 A。最后看 `--left[running]` 如何扣掉一格工作量。运行 `make test-evidence` 核对算法、样例、25 轮实测及跨工具结果。
+打开 [include/scheduler.hpp](../include/scheduler.hpp)，从 `simulate` 的循环读起。每次循环前进一格。`ready` 存排队的任务编号，`running` 表示当前任务，−1 表示空闲。读到 `tasks[best].priority < tasks[running].priority` 时，想一想 B 为什么可以打断 A。最后看 `--left[running]` 如何扣掉一格工作量。运行 `make test-evidence` 核对算法、样例、25 轮实测及跨工具结果。
 
 ## 专项 · 观察主动跨核迁移
 
