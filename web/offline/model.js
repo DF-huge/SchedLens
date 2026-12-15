@@ -2,7 +2,7 @@
 // 浏览器离线排程。与本机版 scheduler.hpp 采用相同的时间片边界和同优先级规则。
 function simulateOffline(tasks,mode,quantum) {
   const frames=[], queue=[], left=tasks.map(t=>t.burst);
-  const first=[-1,-1,-1],finish=[0,0,0];
+  const first=tasks.map(()=>-1),finish=tasks.map(()=>0);
   const byPriority=(a,b)=>tasks[a].priority-tasks[b].priority || tasks[a].arrival-tasks[b].arrival || a-b;
   let running=-1,used=0;
   while(left.some(n=>n>0)) {
@@ -44,3 +44,5 @@ function simulateOffline(tasks,mode,quantum) {
     response:first[i]-t.arrival,finish:finish[i],turnaround:finish[i]-t.arrival,wait:finish[i]-t.arrival-t.burst
   }))};
 }
+
+if(typeof module!=="undefined")module.exports=simulateOffline;

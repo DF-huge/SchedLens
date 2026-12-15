@@ -368,6 +368,31 @@ Json run_lesson(const Json& body)
     return {{"frames", frames}, {"metrics", metrics}};
 }
 
+// The browser receives only the checked-in trials, never arbitrary local paths.
+std::string read_text(const fs::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    if (!input) throw std::runtime_error("Missing experiment input");
+    std::ostringstream data;
+    data << input.rdbuf();
+    return data.str();
+}
+
+Json teaching_data() {
+    Json data;
+    for (const auto mode : conditions) {
+        for (int round = 1; round <= 5; ++round) {
+            const auto key = "r" + std::to_string(round) + "-" + std::string(mode);
+            const auto dir = fs::path("experiments") / key;
+            data[key] = {{"raw",read_text(dir/"events.jsonl")},
+                         {"csv",read_text(dir/"samples.csv")},
+                         {"config",Json::parse(read_text(dir/"config.json"))}};
+        }
+    }
+    data["fixture"] = {{"raw",read_text("fixtures/example.jsonl")},{"config",Json::object()}};
+    data["source"] = read_text("scheduler.hpp");
+    return data;
+}
+
 void handle(int client, const Request& request, int port, std::optional<Job>& current)
 {
     const auto host = request.headers.find("host");
@@ -379,7 +404,24 @@ void handle(int client, const Request& request, int port, std::optional<Job>& cu
     }
 
     if (request.method == "GET") {
-        if (request.path == "/")
+        if (request.path == "/" || request.path == "/index.html")
+            send_file(client, "web/studio.html", "text/html; charset=utf-8",
+                      "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        else if (request.path == "/api/archive") {
+            try {
+                static const Json archive = teaching_data();
+                reply_json(client,"200 OK",archive);
+            } catch (const std::exception&) {
+                reply_json(client,"500 Internal Server Error",{{"error","Check experiment files"}});
+            }
+        } else if (request.path == "/studio.css")
+            send_file(client,"web/studio.css","text/css; charset=utf-8");
+        else if (request.path == "/model.js")
+            send_file(client,"web/offline/model.js","text/javascript; charset=utf-8");
+        else if (request.path == "/trace.js" || request.path == "/studio.js" ||
+                 request.path == "/analysis.js" || request.path == "/workshop.js")
+            send_file(client,"web"+request.path,"text/javascript; charset=utf-8");
+        else if (request.path == "/classic.html")
             send_file(client, "web/index.html", "text/html; charset=utf-8");
         else if (request.path == "/style.css")
             send_file(client, "web/style.css", "text/css; charset=utf-8");
@@ -406,6 +448,9 @@ void handle(int client, const Request& request, int port, std::optional<Job>& cu
             const auto file = request.path.substr(18);
             if (file.empty() || file == "/report.html")
                 send_file(client, result / "report.html", "text/html; charset=utf-8", report_policy);
+            else if ((file == "/events.jsonl" || file == "/config.json") && current &&
+                     current->state == "done" && current->output() == result)
+                send_file(client, result / file.substr(1), "text/plain; charset=utf-8");
             else if (file == "/samples.csv" || file == "/summary.json")
                 send_file(client, result / file.substr(1), file == "/samples.csv" ?
                           "text/csv; charset=utf-8" : "application/json; charset=utf-8");

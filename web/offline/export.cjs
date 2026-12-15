@@ -48,7 +48,15 @@ const html=read("web/index.html").replaceAll('href="/','href="./').replaceAll('s
 .replace('正在连接','正在读取存档').replace('等待采集','等待回放');
 assert.match(html,/src="\.\/archive\.js"/);
 assert.doesNotMatch(html,/sudo -v|开始真实观测|专项 · 主动跨核迁移/);
-write("index.html",html);
+write("classic.html",html);
+write("index.html",read("web/studio.html").replace("<!-- embedded -->",'<script src="./data.js" defer></script>'));
+const entries={source,fixture:{raw:read("fixtures/example.jsonl"),config:{}}};
+for(const k of Object.keys(runs).filter(k=>k.startsWith("replay-"))){
+  const name=k.slice(7), base="experiments/"+name+"/";
+  entries[name]={raw:read(base+"events.jsonl"),csv:read(base+"samples.csv"),config:JSON.parse(read(base+"config.json"))};
+}
+write("data.js","window.SL_DATA="+JSON.stringify(entries)+";\n");
+for(const f of ["studio.js","analysis.js","workshop.js","trace.js","studio.css"])write(f,read("web/"+f));
 const app=read("web/app.js").split("async function refresh()")[0]
 .replace("本机服务已连接","教学回放 · 25 轮").replace("已生成报告","回放就绪")
 .replace("真实观测需先在 Ubuntu 启动终端完成 sudo -v。","选择一组存档即可回放。")
